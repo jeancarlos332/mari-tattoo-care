@@ -107,7 +107,7 @@ h1 {
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 38px;
 }
@@ -133,6 +133,7 @@ h1 {
 
 .sessions-section > .section-heading {
   margin-bottom: 20px;
+  text-align: left;
 }
 
 .section-heading h2 {
@@ -510,14 +511,6 @@ h1 {
 }
 
 
-.session-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid #f0e7eb;
-}
-
 .delete-button {
   border: 1px solid #efd4d4;
   border-radius: 10px;
@@ -749,32 +742,9 @@ h1 {
   background: #8f4163;
 }
 
-.copy-link-button:hover {
-  border-color: #bc7d99;
-  background: #faf1f5;
-}
-
-.regenerate-button {
-  color: #7b5b28;
-  border-color: #eadfc9;
-}
-
-.regenerate-button:hover {
-  background: #fbf6eb;
-  border-color: #d8c59f;
-}
-
 .access-button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
-}
-
-.session-copy-message {
-  flex-basis: 100%;
-  margin: 2px 0 0;
-  color: #27643b;
-  font-size: 0.82rem;
-  text-align: right;
 }
 
 @media (max-width: 600px) {
@@ -790,8 +760,75 @@ h1 {
     min-height: 42px;
     box-sizing: border-box;
   }
+}
 
-  .session-copy-message {
-    text-align: left;
+/* Evolución del cliente */
+
+.stat-card.attention {
+  border-color: #dcaabf;
+  background: #faf1f5;
+}
+
+.status-pill.due {
+  background: #a65377;
+  color: #fff;
+}
+
+.action-error {
+  margin: -8px 0 24px;
+}
+
+.logs-modal {
+  width: min(100%, 600px);
+}
+
+.log + .log {
+  margin-top: 26px;
+}
+
+.log h3 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+
+.log h3 span {
+  margin-left: 6px;
+  color: #756b73;
+  font-size: 0.82rem;
+  font-weight: 400;
+}
+
+.log-placeholder {
+  min-height: 160px;
+  border-radius: 14px;
+  background: #f8f1f4;
+}
+
+.log-note {
+  margin: 10px 0 0;
+  color: #554852;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.logs-actions {
+  position: sticky;
+  bottom: -26px;
+  margin: 22px -26px -26px;
+  border-top: 1px solid #f0e7eb;
+  padding: 14px 26px;
+  background: #fffdfd;
+}
+
+@media (max-width: 600px) {
+  .logs-actions {
+    bottom: calc(-1 * max(24px, env(safe-area-inset-bottom)));
+    margin: 22px -20px calc(-1 * max(24px, env(safe-area-inset-bottom)));
+    padding: 14px 20px max(14px, env(safe-area-inset-bottom));
+  }
+
+  .session-actions .view-qr-button {
+    grid-column: 1 / -1;
   }
 }

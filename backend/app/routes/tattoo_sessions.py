@@ -1,546 +1,235 @@
+"""Panel de Mari. Todas las rutas exigen la clave de su enlace privado."""
 
-import hashlib
-import secrets
-from datetime import datetime
 from uuid import UUID
 
 import psycopg
-from cryptography.fernet import Fernet, InvalidToken
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.calendar import day_number, local_date, local_now, review_is_due
 from app.config import settings
+from app.database import database_connection
+from app.logs import list_logs, photo_response
+from app.push import save_subscription, send_push
 from app.schemas import (
+    AccessLink,
+    DailyLog,
+    PushSubscription,
     TattooSessionCreate,
-    TattooSessionCreated,
-    TattooFollowUpAccess,
+    TattooSessionItem,
 )
-
+from app.security import (
+    create_client_link,
+    find_client_link,
+    panel_url,
+    require_mari,
+)
 
 router = APIRouter(
     prefix="/api/tattoo-sessions",
-    tags=["Tattoo sessions"],
+    tags=["Panel de Mari"],
+    dependencies=[Depends(require_mari)],
 )
 
 
-def get_token_cipher() -> Fernet:
-    try:
-        return Fernet(settings.token_encryption_key.encode("utf-8"))
-    except (ValueError, TypeError):
+def lock_session(connection: psycopg.Connection, session_id: UUID) -> dict:
+    session = connection.execute(
+        """
+        SELECT ts.id, ts.client_id, ts.follow_up_days, ts.tattooed_at,
+               c.name AS client_name
+        FROM tattoo_sessions ts
+        JOIN clients c ON c.id = ts.client_id
+        WHERE ts.id = %s AND ts.artist_id = %s
+        FOR UPDATE OF ts
+        """,
+        (session_id, settings.artist_id),
+    ).fetchone()
+
+    if session is None:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="La clave de cifrado de tokens no está configurada correctamente.",
-        ) from None
+            status.HTTP_404_NOT_FOUND, "No se encontró el seguimiento solicitado."
+        )
+    return session
 
 
-def create_access_token() -> tuple[str, str, str]:
-    raw_token = secrets.token_urlsafe(32)
-    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-    token_encrypted = get_token_cipher().encrypt(
-        raw_token.encode("utf-8")
-    ).decode("utf-8")
+@router.post("", response_model=AccessLink, status_code=status.HTTP_201_CREATED)
+def create_tattoo_session(payload: TattooSessionCreate):
+    if payload.tattooed_at.tzinfo is None:
+        raise HTTPException(422, "La fecha debe incluir la zona horaria.")
+    if local_date(payload.tattooed_at) > local_now().date():
+        raise HTTPException(422, "La fecha del tatuaje no puede ser futura.")
 
-    return raw_token, token_hash, token_encrypted
+    with database_connection() as connection:
+        client = connection.execute(
+            "INSERT INTO clients (name, phone) VALUES (%s, %s) RETURNING id",
+            (payload.client_name, payload.client_phone or None),
+        ).fetchone()
 
+        session = connection.execute(
+            """
+            INSERT INTO tattoo_sessions (
+                artist_id, client_id, tattoo_description, tattooed_at, follow_up_days
+            )
+            VALUES (%s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                settings.artist_id,
+                client["id"],
+                payload.tattoo_description or None,
+                payload.tattooed_at,
+                payload.follow_up_days,
+            ),
+        ).fetchone()
 
-def build_access_url(raw_token: str) -> str:
-    base_url = settings.frontend_base_url.rstrip("/")
-    return f"{base_url}/seguimiento?token={raw_token}"
+        url, expires_at = create_client_link(
+            connection, session["id"], payload.follow_up_days
+        )
 
-
-def database_connection():
-    return psycopg.connect(
-        settings.database_url,
-        connect_timeout=10,
-        port=5432,
-        sslmode="require",
-        channel_binding="disable",
+    return AccessLink(
+        session_id=session["id"],
+        client_name=payload.client_name,
+        access_url=url,
+        access_expires_at=expires_at,
     )
 
 
-@router.post(
-    "",
-    response_model=TattooSessionCreated,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_tattoo_session(payload: TattooSessionCreate):
-    raw_token, token_hash, token_encrypted = create_access_token()
-
-    try:
-        with database_connection() as connection:
-            artist = connection.execute(
-                """
-                SELECT id
-                FROM artists
-                WHERE id = %s AND active = TRUE
-                """,
-                (payload.artist_id,),
-            ).fetchone()
-
-            if artist is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="No se encontró un tatuador activo con ese ID.",
-                )
-
-            client = connection.execute(
-                """
-                INSERT INTO clients (name, phone)
-                VALUES (%s, %s)
-                RETURNING id
-                """,
-                (payload.client_name, payload.client_phone),
-            ).fetchone()
-
-            client_id = client[0]
-
-            session = connection.execute(
-                """
-                INSERT INTO tattoo_sessions (
-                    artist_id,
-                    client_id,
-                    tattoo_description,
-                    tattooed_at,
-                    follow_up_days
-                )
-                VALUES (%s, %s, %s, %s, %s)
-                RETURNING id, artist_id, tattooed_at, follow_up_days
-                """,
-                (
-                    payload.artist_id,
-                    client_id,
-                    payload.tattoo_description,
-                    payload.tattooed_at,
-                    payload.follow_up_days,
-                ),
-            ).fetchone()
-
-            token_row = connection.execute(
-                """
-                INSERT INTO access_tokens (
-                    session_id,
-                    token_hash,
-                    token_encrypted,
-                    expires_at
-                )
-                VALUES (
-                    %s,
-                    %s,
-                    %s,
-                    NOW() + (%s * INTERVAL '1 day')
-                )
-                RETURNING expires_at
-                """,
-                (
-                    session[0],
-                    token_hash,
-                    token_encrypted,
-                    session[3],
-                ),
-            ).fetchone()
-
-            return TattooSessionCreated(
-                session_id=session[0],
-                client_id=client_id,
-                artist_id=session[1],
-                client_name=payload.client_name,
-                tattooed_at=session[2],
-                follow_up_days=session[3],
-                access_url=build_access_url(raw_token),
-                access_expires_at=token_row[0],
-            )
-
-    except HTTPException:
-        raise
-    except psycopg.Error:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No fue posible guardar el tatuaje. Inténtalo nuevamente.",
-        ) from None
-
-
-@router.get("")
+@router.get("", response_model=list[TattooSessionItem])
 def list_tattoo_sessions(
-    artist_id: UUID = Query(...),
-    limit: int = Query(default=50, ge=1, le=100),
+    limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ):
-    try:
-        with database_connection() as connection:
-            rows = connection.execute(
-                """
-                SELECT
-                    ts.id AS session_id,
-                    c.id AS client_id,
-                    c.name AS client_name,
-                    c.phone AS client_phone,
-                    a.id AS artist_id,
-                    a.name AS artist_name,
-                    ts.tattoo_description,
-                    ts.tattooed_at,
-                    ts.follow_up_days,
-                    ts.active,
-                    ts.created_at
-                FROM tattoo_sessions ts
-                JOIN clients c ON c.id = ts.client_id
-                JOIN artists a ON a.id = ts.artist_id
-                WHERE ts.artist_id = %s
-                ORDER BY ts.created_at DESC
-                LIMIT %s OFFSET %s
-                """,
-                (artist_id, limit, offset),
-            ).fetchall()
+    with database_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT
+                ts.id AS session_id,
+                c.name AS client_name,
+                c.phone AS client_phone,
+                ts.tattoo_description,
+                ts.tattooed_at,
+                ts.follow_up_days,
+                ts.last_reviewed_at,
+                COUNT(dl.id) AS photo_count,
+                MAX(dl.recorded_at) AS last_photo_at
+            FROM tattoo_sessions ts
+            JOIN clients c ON c.id = ts.client_id
+            LEFT JOIN daily_logs dl ON dl.session_id = ts.id
+            WHERE ts.artist_id = %s
+            GROUP BY ts.id, c.id
+            ORDER BY ts.created_at DESC
+            LIMIT %s OFFSET %s
+            """,
+            (settings.artist_id, limit, offset),
+        ).fetchall()
 
-            columns = [
-                "session_id",
-                "client_id",
-                "client_name",
-                "client_phone",
-                "artist_id",
-                "artist_name",
-                "tattoo_description",
-                "tattooed_at",
-                "follow_up_days",
-                "active",
-                "created_at",
-            ]
-
-            return [
-                {
-                    column: (
-                        value.isoformat()
-                        if isinstance(value, datetime)
-                        else str(value)
-                        if isinstance(value, UUID)
-                        else value
-                    )
-                    for column, value in zip(columns, row)
-                }
-                for row in rows
-            ]
-
-    except psycopg.Error:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No fue posible consultar los seguimientos.",
-        ) from None
-
-
-
-@router.get("/{session_id}/access-link")
-def get_session_access_link(
-    session_id: UUID,
-    artist_id: UUID = Query(...),
-):
-    """
-    Devuelve el QR vigente o genera automáticamente un nuevo acceso
-    para la misma sesión cuando no existe un enlace recuperable.
-    """
-    try:
-        with database_connection() as connection:
-            # Bloqueamos la sesión para evitar regeneraciones simultáneas.
-            session = connection.execute(
-                """
-                SELECT ts.follow_up_days
-                FROM tattoo_sessions ts
-                JOIN artists a ON a.id = ts.artist_id
-                WHERE ts.id = %s
-                  AND ts.artist_id = %s
-                  AND ts.active = TRUE
-                  AND a.active = TRUE
-                FOR UPDATE OF ts
-                """,
-                (session_id, artist_id),
-            ).fetchone()
-
-            if session is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="No se encontró una sesión activa para ese tatuador.",
-                )
-
-            # Buscar el último enlace que todavía sea válido.
-            row = connection.execute(
-                """
-                SELECT token_encrypted, expires_at
-                FROM access_tokens
-                WHERE session_id = %s
-                  AND revoked_at IS NULL
-                  AND expires_at > NOW()
-                ORDER BY created_at DESC
-                LIMIT 1
-                """,
-                (session_id,),
-            ).fetchone()
-
-            # Si el enlace puede recuperarse, reutilizarlo.
-            if row is not None and row[0]:
-                try:
-                    raw_token = get_token_cipher().decrypt(
-                        row[0].encode("utf-8")
-                    ).decode("utf-8")
-
-                    return {
-                        "session_id": str(session_id),
-                        "access_url": build_access_url(raw_token),
-                        "access_expires_at": row[1].isoformat(),
-                    }
-
-                except (InvalidToken, ValueError):
-                    # La clave cambió o el token no se puede descifrar.
-                    # Se creará uno nuevo para esta misma sesión.
-                    pass
-
-            # No existe un enlace recuperable: revocar los anteriores
-            # que sigan activos y crear uno nuevo.
-            connection.execute(
-                """
-                UPDATE access_tokens
-                SET revoked_at = NOW()
-                WHERE session_id = %s
-                  AND revoked_at IS NULL
-                """,
-                (session_id,),
-            )
-
-            raw_token, token_hash, token_encrypted = create_access_token()
-
-            token_row = connection.execute(
-                """
-                INSERT INTO access_tokens (
-                    session_id,
-                    token_hash,
-                    token_encrypted,
-                    expires_at
-                )
-                VALUES (
-                    %s,
-                    %s,
-                    %s,
-                    NOW() + (%s * INTERVAL '1 day')
-                )
-                RETURNING expires_at
-                """,
-                (
-                    session_id,
-                    token_hash,
-                    token_encrypted,
-                    session[0],
+    today = local_now().date()
+    items = []
+    for row in rows:
+        day = day_number(row["tattooed_at"], today)
+        items.append(
+            TattooSessionItem(
+                **row,
+                day_number=day,
+                finished=day > row["follow_up_days"],
+                review_due=review_is_due(
+                    row["tattooed_at"],
+                    row["last_reviewed_at"],
+                    row["follow_up_days"],
+                    today,
                 ),
-            ).fetchone()
-
-            return {
-                "session_id": str(session_id),
-                "access_url": build_access_url(raw_token),
-                "access_expires_at": token_row[0].isoformat(),
-            }
-
-    except HTTPException:
-        raise
-    except psycopg.Error:
-        import logging
-        logging.getLogger(__name__).exception(
-            "Error de base de datos al recuperar o crear el acceso QR."
+            )
         )
+    return items
+
+
+@router.post("/push-subscription", status_code=status.HTTP_204_NO_CONTENT)
+def subscribe_mari(payload: PushSubscription) -> None:
+    save_subscription(None, payload.endpoint, payload.keys.p256dh, payload.keys.auth)
+
+
+@router.post("/test-notification", status_code=status.HTTP_204_NO_CONTENT)
+def test_notification() -> None:
+    delivered = send_push(
+        None,
+        "Los avisos funcionan",
+        "Aquí te llegará el recordatorio para revisar a cada cliente.",
+        panel_url(),
+        tag="prueba",
+    )
+    if not delivered:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No fue posible recuperar el acceso QR. Revisa los logs del backend.",
-        ) from None
+            status.HTTP_409_CONFLICT, "Ningún dispositivo recibió el aviso de prueba."
+        )
 
 
-@router.post("/{session_id}/access-link/regenerate")
-def regenerate_session_access_link(
-    session_id: UUID,
-    artist_id: UUID = Query(...),
-):
-    """Revoca los enlaces anteriores y crea uno nuevo para la misma sesión."""
-    raw_token, token_hash, token_encrypted = create_access_token()
+@router.get("/{session_id}/access-link", response_model=AccessLink)
+def get_access_link(session_id: UUID):
+    """Enlace vigente del cliente. Si no hay uno recuperable, crea otro."""
+    with database_connection() as connection:
+        session = lock_session(connection, session_id)
+        url, expires_at = find_client_link(connection, session_id) or create_client_link(
+            connection, session_id, session["follow_up_days"]
+        )
 
-    try:
-        with database_connection() as connection:
-            session = connection.execute(
-                """
-                SELECT ts.follow_up_days
-                FROM tattoo_sessions ts
-                JOIN artists a ON a.id = ts.artist_id
-                WHERE ts.id = %s
-                  AND ts.artist_id = %s
-                  AND ts.active = TRUE
-                  AND a.active = TRUE
-                FOR UPDATE OF ts
-                """,
-                (session_id, artist_id),
-            ).fetchone()
-
-            if session is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="No se encontró una sesión activa para ese tatuador.",
-                )
-
-            connection.execute(
-                """
-                UPDATE access_tokens
-                SET revoked_at = NOW()
-                WHERE session_id = %s
-                  AND revoked_at IS NULL
-                """,
-                (session_id,),
-            )
-
-            token_row = connection.execute(
-                """
-                INSERT INTO access_tokens (
-                    session_id,
-                    token_hash,
-                    token_encrypted,
-                    expires_at
-                )
-                VALUES (
-                    %s,
-                    %s,
-                    %s,
-                    NOW() + (%s * INTERVAL '1 day')
-                )
-                RETURNING expires_at
-                """,
-                (
-                    session_id,
-                    token_hash,
-                    token_encrypted,
-                    session[0],
-                ),
-            ).fetchone()
-
-            return {
-                "session_id": str(session_id),
-                "access_url": build_access_url(raw_token),
-                "access_expires_at": token_row[0].isoformat(),
-            }
-
-    except HTTPException:
-        raise
-    except psycopg.Error:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No fue posible regenerar el acceso. Inténtalo nuevamente.",
-        ) from None
+    return AccessLink(
+        session_id=session_id,
+        client_name=session["client_name"],
+        access_url=url,
+        access_expires_at=expires_at,
+    )
 
 
-@router.get(
-    "/access/{token}",
-    response_model=TattooFollowUpAccess,
-)
-def get_tattoo_follow_up(token: str):
-    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+@router.post("/{session_id}/access-link/regenerate", response_model=AccessLink)
+def regenerate_access_link(session_id: UUID):
+    """Anula el enlace anterior y crea uno nuevo."""
+    with database_connection() as connection:
+        session = lock_session(connection, session_id)
+        url, expires_at = create_client_link(
+            connection, session_id, session["follow_up_days"]
+        )
 
-    try:
-        with database_connection() as connection:
-            row = connection.execute(
-                """
-                SELECT
-                    ts.id,
-                    c.name,
-                    a.name,
-                    ts.tattoo_description,
-                    ts.tattooed_at,
-                    ts.follow_up_days,
-                    at.expires_at
-                FROM access_tokens at
-                JOIN tattoo_sessions ts ON ts.id = at.session_id
-                JOIN clients c ON c.id = ts.client_id
-                JOIN artists a ON a.id = ts.artist_id
-                WHERE at.token_hash = %s
-                  AND at.expires_at > NOW()
-                  AND at.revoked_at IS NULL
-                  AND ts.active = TRUE
-                  AND a.active = TRUE
-                LIMIT 1
-                """,
-                (token_hash,),
-            ).fetchone()
-
-            if row is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=(
-                        "El enlace no es válido, ha vencido "
-                        "o ya no está disponible."
-                    ),
-                )
-
-            return TattooFollowUpAccess(
-                session_id=row[0],
-                client_name=row[1],
-                artist_name=row[2],
-                tattoo_description=row[3],
-                tattooed_at=row[4],
-                follow_up_days=row[5],
-                access_expires_at=row[6],
-            )
-
-    except HTTPException:
-        raise
-    except psycopg.Error:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No fue posible consultar el seguimiento.",
-        ) from None
+    return AccessLink(
+        session_id=session_id,
+        client_name=session["client_name"],
+        access_url=url,
+        access_expires_at=expires_at,
+    )
 
 
-@router.delete(
-    "/{session_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-def delete_tattoo_session(
-    session_id: UUID,
-    artist_id: UUID = Query(...),
-):
-    try:
-        with database_connection() as connection:
-            session = connection.execute(
-                """
-                SELECT client_id
-                FROM tattoo_sessions
-                WHERE id = %s AND artist_id = %s
-                """,
-                (session_id, artist_id),
-            ).fetchone()
+@router.get("/{session_id}/logs", response_model=list[DailyLog])
+def get_session_logs(session_id: UUID):
+    with database_connection() as connection:
+        lock_session(connection, session_id)
+        return list_logs(connection, session_id)
 
-            if session is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="No se encontró el seguimiento solicitado.",
-                )
 
-            client_id = session[0]
+@router.get("/{session_id}/photos/{photo_id}")
+def get_session_photo(session_id: UUID, photo_id: UUID):
+    with database_connection() as connection:
+        return photo_response(connection, session_id, photo_id)
 
-            connection.execute(
-                """
-                DELETE FROM tattoo_sessions
-                WHERE id = %s AND artist_id = %s
-                """,
-                (session_id, artist_id),
-            )
 
-            connection.execute(
-                """
-                DELETE FROM clients
-                WHERE id = %s
-                  AND NOT EXISTS (
-                      SELECT 1
-                      FROM tattoo_sessions
-                      WHERE client_id = %s
-                  )
-                """,
-                (client_id, client_id),
-            )
+@router.post("/{session_id}/review", status_code=status.HTTP_204_NO_CONTENT)
+def mark_reviewed(session_id: UUID) -> None:
+    with database_connection() as connection:
+        lock_session(connection, session_id)
+        connection.execute(
+            "UPDATE tattoo_sessions SET last_reviewed_at = NOW() WHERE id = %s",
+            (session_id,),
+        )
 
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    except HTTPException:
-        raise
-    except psycopg.Error:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No fue posible eliminar el seguimiento.",
-        ) from None
+@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_tattoo_session(session_id: UUID) -> None:
+    with database_connection() as connection:
+        session = lock_session(connection, session_id)
+        # Las fotos, registros y enlaces se borran en cascada.
+        connection.execute("DELETE FROM tattoo_sessions WHERE id = %s", (session_id,))
+        connection.execute(
+            """
+            DELETE FROM clients c
+            WHERE c.id = %s
+              AND NOT EXISTS (SELECT 1 FROM tattoo_sessions WHERE client_id = c.id)
+            """,
+            (session["client_id"],),
+        )

@@ -1,416 +1,342 @@
-
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 import QRCode from 'qrcode';
 
+import { formatDate } from '../../core/format-date';
+import { AccessService } from '../../core/services/access.service';
 import {
+  AccessLink,
+  DailyLog,
   TattooSession,
-  TattooSessionCreated,
   TattooSessionService,
 } from '../../core/services/tattoo-session.service';
+import { PrivatePhotoComponent } from '../../shared/private-photo.component';
+import { RemindersCardComponent } from '../../shared/reminders-card.component';
 
 @Component({
   selector: 'app-artist-dashboard',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PrivatePhotoComponent, RemindersCardComponent],
   templateUrl: './artist-dashboard.component.html',
   styleUrl: './artist-dashboard.component.css',
 })
 export class ArtistDashboardComponent implements OnInit {
-  private readonly tattooSessionService = inject(TattooSessionService);
-  private readonly cdr = inject(ChangeDetectorRef);
+  private readonly route = inject(ActivatedRoute);
+  private readonly access = inject(AccessService);
+  private readonly api = inject(TattooSessionService);
 
-  selectedSessionForDeletion: TattooSession | null = null;
-  deletingSessionId: string | null = null;
-  deleteErrorMessage = '';
+  readonly formatDate = formatDate;
 
-  selectedSessionForQr: TattooSession | null = null;
-  accessActionSessionId: string | null = null;
+  readonly hasAccess = signal(true);
+  readonly sessions = signal<TattooSession[]>([]);
+  readonly loading = signal(true);
+  readonly errorMessage = signal('');
+  readonly successMessage = signal('');
+  readonly actionError = signal('');
 
-  readonly artistId = 'aacd1cd1-150e-4b22-a146-129e756c98e2';
+  readonly activeCount = computed(() => this.sessions().filter((item) => !item.finished).length);
+  readonly reviewCount = computed(() => this.sessions().filter((item) => item.review_due).length);
+  /** Primero los clientes que Mari debe revisar. */
+  readonly orderedSessions = computed(() =>
+    [...this.sessions()].sort((a, b) => Number(b.review_due) - Number(a.review_due)),
+  );
 
-  sessions: TattooSession[] = [];
-
-  loading = true;
-  saving = false;
-  showCreateModal = false;
-  showQrModal = false;
-  generatingQr = false;
-
-  errorMessage = '';
-  saveErrorMessage = '';
-  successMessage = '';
-  qrErrorMessage = '';
-  copyMessage = '';
-
-  createdClientName = '';
-  createdAccessUrl = '';
-  createdQrCode = '';
-  createdAccessExpiresAt = '';
-
+  // Registrar tatuaje
+  readonly showCreateModal = signal(false);
+  readonly saving = signal(false);
+  readonly saveErrorMessage = signal('');
+  today = '';
   clientName = '';
   clientPhone = '';
   tattooDescription = '';
-  tattooedAt = this.getTodayLocalDate();
+  tattooedAt = '';
+
+  // Evolución
+  readonly openedSession = signal<TattooSession | null>(null);
+  readonly logs = signal<DailyLog[]>([]);
+  readonly loadingLogs = signal(false);
+  readonly reviewing = signal(false);
+  readonly logsError = signal('');
+
+  // QR
+  readonly link = signal<AccessLink | null>(null);
+  readonly qrCode = signal('');
+  readonly qrBusy = signal<string | null>(null);
+  readonly qrErrorMessage = signal('');
+  readonly copyMessage = signal('');
+
+  // Eliminar
+  readonly sessionToDelete = signal<TattooSession | null>(null);
+  readonly deleting = signal(false);
+  readonly deleteErrorMessage = signal('');
 
   ngOnInit(): void {
-    this.loadSessions();
-  }
+    const params = this.route.snapshot.queryParamMap;
+    this.access.remember('mari', params.get('clave'));
 
-  private getTodayLocalDate(): string {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
-
-    return `${year}-${month}-${day}`;
-  }
-
-  openCreateModal(): void {
-    this.resetForm();
-    this.showCreateModal = true;
-    this.cdr.detectChanges();
-  }
-
-  closeCreateModal(): void {
-    if (this.saving) {
+    if (!this.access.get('mari')) {
+      this.hasAccess.set(false);
       return;
     }
 
-    this.showCreateModal = false;
-    this.saveErrorMessage = '';
-    this.cdr.detectChanges();
+    this.loadSessions(params.get('sesion'));
   }
 
-  closeQrModal(): void {
-    this.showQrModal = false;
-    this.copyMessage = '';
-    this.cdr.detectChanges();
+  /** `openId`: seguimiento que se abre al llegar desde una notificación. */
+  loadSessions(openId: string | null = null): void {
+    this.loading.set(true);
+    this.errorMessage.set('');
+
+    this.api.getSessions().subscribe({
+      next: (sessions) => {
+        this.sessions.set(sessions);
+        this.loading.set(false);
+
+        const target = sessions.find((item) => item.session_id === openId);
+        if (target) {
+          this.openLogs(target);
+        }
+      },
+      error: (error: HttpErrorResponse) => {
+        if (error.status === 401) {
+          this.access.forget('mari');
+          this.hasAccess.set(false);
+        } else {
+          this.errorMessage.set(
+            'No fue posible cargar los seguimientos. Revisa la conexión e inténtalo nuevamente.',
+          );
+        }
+        this.loading.set(false);
+      },
+    });
   }
 
-  private resetForm(): void {
+  // Registrar tatuaje
+
+  openCreateModal(): void {
+    // Formato AAAA-MM-DD en la hora de Mari.
+    this.today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format();
     this.clientName = '';
     this.clientPhone = '';
     this.tattooDescription = '';
-    this.tattooedAt = this.getTodayLocalDate();
-    this.saveErrorMessage = '';
+    this.tattooedAt = this.today;
+    this.saveErrorMessage.set('');
+    this.showCreateModal.set(true);
   }
 
-  loadSessions(): void {
-    this.loading = true;
-    this.errorMessage = '';
-    this.cdr.detectChanges();
-
-    this.tattooSessionService.getSessions(this.artistId).subscribe({
-      next: (sessions) => {
-        this.sessions = sessions;
-        this.loading = false;
-        this.cdr.detectChanges();
-      },
-      error: (error) => {
-        console.error('Error al consultar los seguimientos:', error);
-
-        this.errorMessage =
-          'No fue posible cargar los seguimientos. Verifica el backend e inténtalo nuevamente.';
-
-        this.loading = false;
-        this.cdr.detectChanges();
-      },
-    });
+  closeCreateModal(): void {
+    if (!this.saving()) {
+      this.showCreateModal.set(false);
+    }
   }
 
   createSession(): void {
     const name = this.clientName.trim();
 
-    if (name.length < 2 || !this.tattooedAt || this.saving) {
+    if (this.saving()) {
+      return;
+    }
+    if (name.length < 2 || !this.tattooedAt || this.tattooedAt > this.today) {
+      this.saveErrorMessage.set('Revisa el nombre y la fecha: no puede ser una fecha futura.');
       return;
     }
 
-    this.saving = true;
-    this.saveErrorMessage = '';
-    this.successMessage = '';
-    this.cdr.detectChanges();
+    this.saving.set(true);
+    this.saveErrorMessage.set('');
+    this.successMessage.set('');
 
-    const payload = {
-      artist_id: this.artistId,
-      client_name: name,
-      client_phone: this.clientPhone.trim() || null,
-      tattoo_description: this.tattooDescription.trim() || null,
-      tattooed_at: new Date(`${this.tattooedAt}T12:00:00`).toISOString(),
-      follow_up_days: 30,
-    };
+    this.api
+      .createSession({
+        client_name: name,
+        client_phone: this.clientPhone.trim() || null,
+        tattoo_description: this.tattooDescription.trim() || null,
+        tattooed_at: `${this.tattooedAt}T12:00:00-05:00`,
+        follow_up_days: 30,
+      })
+      .subscribe({
+        next: (link) => {
+          this.saving.set(false);
+          this.showCreateModal.set(false);
+          this.successMessage.set('Tatuaje registrado correctamente.');
+          this.showQr(link);
+          this.loadSessions();
+        },
+        error: () => {
+          this.saving.set(false);
+          this.saveErrorMessage.set(
+            'No fue posible guardar el tatuaje. Revisa la conexión e inténtalo nuevamente.',
+          );
+        },
+      });
+  }
 
-    this.tattooSessionService.createSession(payload).subscribe({
-      next: (createdSession: TattooSessionCreated) => {
-        this.showCreateModal = false;
-        this.saving = false;
-        this.successMessage = 'Tatuaje registrado correctamente.';
+  // Evolución
 
-        this.selectedSessionForQr = null;
-        this.createdClientName = createdSession.client_name;
-        this.createdAccessUrl = createdSession.access_url;
-        this.createdAccessExpiresAt = createdSession.access_expires_at;
-        this.createdQrCode = '';
-        this.qrErrorMessage = '';
-        this.copyMessage = '';
-        this.showQrModal = true;
+  openLogs(session: TattooSession): void {
+    this.openedSession.set(session);
+    this.logs.set([]);
+    this.logsError.set('');
+    this.loadingLogs.set(true);
 
-        this.resetForm();
-        this.generateQrCode(createdSession.access_url);
-
-        this.loadSessions();
+    this.api.getLogs(session.session_id).subscribe({
+      next: (logs) => {
+        if (this.openedSession() === session) {
+          this.logs.set(logs);
+          this.loadingLogs.set(false);
+        }
       },
-      error: (error) => {
-        console.error('Error al registrar el tatuaje:', error);
-
-        this.saveErrorMessage =
-          error.status === 404
-            ? 'No se encontró el tatuador configurado.'
-            : 'No fue posible guardar el tatuaje. Revisa la conexión e inténtalo nuevamente.';
-
-        this.saving = false;
-        this.cdr.detectChanges();
+      error: () => {
+        if (this.openedSession() === session) {
+          this.logsError.set('No fue posible cargar las fotos. Inténtalo nuevamente.');
+          this.loadingLogs.set(false);
+        }
       },
     });
   }
 
+  closeLogs(): void {
+    this.openedSession.set(null);
+  }
+
+  markReviewed(session: TattooSession): void {
+    if (this.reviewing()) {
+      return;
+    }
+
+    this.reviewing.set(true);
+    this.logsError.set('');
+
+    this.api.markReviewed(session.session_id).subscribe({
+      next: () => {
+        this.reviewing.set(false);
+        this.closeLogs();
+        this.successMessage.set(`Revisaste el tatuaje de ${session.client_name}.`);
+        this.loadSessions();
+      },
+      error: () => {
+        this.reviewing.set(false);
+        this.logsError.set('No se pudo guardar la revisión. Inténtalo nuevamente.');
+      },
+    });
+  }
+
+  // QR
 
   openSessionQr(session: TattooSession): void {
-    if (this.accessActionSessionId) {
-      return;
-    }
-
-    this.accessActionSessionId = session.session_id;
-    this.qrErrorMessage = '';
-    this.copyMessage = '';
-    this.cdr.detectChanges();
-
-    this.tattooSessionService
-      .getSessionAccessLink(session.session_id, this.artistId)
-      .subscribe({
-        next: (access) => {
-          this.selectedSessionForQr = session;
-          this.createdClientName = session.client_name;
-          this.createdAccessUrl = access.access_url;
-          this.createdAccessExpiresAt = access.access_expires_at;
-          this.createdQrCode = '';
-          this.showQrModal = true;
-          this.accessActionSessionId = null;
-
-          this.generateQrCode(access.access_url);
-          this.cdr.detectChanges();
-        },
-        error: (error) => {
-          console.error('Error al recuperar el enlace:', error);
-
-          this.qrErrorMessage =
-            error.status === 404 || error.status === 409
-              ? 'Este enlace no se puede recuperar. Regenera el acceso para generar un QR nuevo.'
-              : 'No fue posible recuperar el enlace. Verifica la conexión e inténtalo nuevamente.';
-
-          this.accessActionSessionId = null;
-          this.cdr.detectChanges();
-        },
-      });
+    this.requestLink(session.session_id, false);
   }
 
-  regenerateSessionAccess(session: TattooSession): void {
-    if (this.accessActionSessionId) {
-      return;
+  regenerateLink(): void {
+    const link = this.link();
+
+    if (
+      link &&
+      window.confirm(
+        `¿Crear un enlace nuevo para ${link.client_name}? El anterior dejará de funcionar y tendrá que activar de nuevo sus recordatorios.`,
+      )
+    ) {
+      this.requestLink(link.session_id, true);
     }
-
-    const confirmed = window.confirm(
-      `¿Regenerar el acceso de ${session.client_name}? El enlace anterior dejará de funcionar.`,
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
-    this.accessActionSessionId = session.session_id;
-    this.qrErrorMessage = '';
-    this.copyMessage = '';
-    this.cdr.detectChanges();
-
-    this.tattooSessionService
-      .regenerateSessionAccessLink(session.session_id, this.artistId)
-      .subscribe({
-        next: (access) => {
-          this.selectedSessionForQr = session;
-          this.createdClientName = session.client_name;
-          this.createdAccessUrl = access.access_url;
-          this.createdAccessExpiresAt = access.access_expires_at;
-          this.createdQrCode = '';
-          this.showQrModal = true;
-          this.accessActionSessionId = null;
-
-          this.generateQrCode(access.access_url);
-          this.successMessage = 'Acceso regenerado correctamente.';
-          this.cdr.detectChanges();
-        },
-        error: (error) => {
-          console.error('Error al regenerar el acceso:', error);
-
-          this.qrErrorMessage =
-            error.status === 404
-              ? 'No se encontró una sesión activa para regenerar el acceso.'
-              : 'No fue posible regenerar el acceso. Inténtalo nuevamente.';
-
-          this.accessActionSessionId = null;
-          this.cdr.detectChanges();
-        },
-      });
   }
 
-
-  copySessionAccessLink(session: TattooSession): void {
-    if (this.accessActionSessionId) {
-      return;
-    }
-
-    this.accessActionSessionId = session.session_id;
-    this.copyMessage = '';
-    this.qrErrorMessage = '';
-    this.cdr.detectChanges();
-
-    this.tattooSessionService
-      .getSessionAccessLink(session.session_id, this.artistId)
-      .subscribe({
-        next: async (access) => {
-          this.createdClientName = session.client_name;
-          this.createdAccessUrl = access.access_url;
-          this.createdAccessExpiresAt = access.access_expires_at;
-          this.selectedSessionForQr = session;
-          
-          try {
-            await navigator.clipboard.writeText(access.access_url);
-            this.copyMessage = 'Enlace copiado correctamente.';
-          } catch {
-            this.copyMessage =
-              'No se pudo copiar automáticamente. Abre el QR para copiar el enlace manualmente.';
-          }
-
-          this.accessActionSessionId = null;
-          this.cdr.detectChanges();
-        },
-        error: (error) => {
-          console.error('Error al consultar el enlace para copiar:', error);
-
-          this.qrErrorMessage =
-            error.status === 404 || error.status === 409
-              ? 'No hay un enlace vigente recuperable. Regenera el acceso primero.'
-              : 'No fue posible obtener el enlace. Inténtalo nuevamente.';
-
-          this.accessActionSessionId = null;
-          this.cdr.detectChanges();
-        },
-      });
-  }
-
-  private generateQrCode(accessUrl: string): void {
-    this.generatingQr = true;
-    this.createdQrCode = '';
-    this.cdr.detectChanges();
-
-    QRCode.toDataURL(accessUrl, {
-      width: 300,
-      margin: 2,
-      errorCorrectionLevel: 'M',
-    })
-      .then((dataUrl: string) => {
-        this.createdQrCode = dataUrl;
-        this.generatingQr = false;
-        this.cdr.detectChanges();
-      })
-      .catch((error: unknown) => {
-        console.error('Error al generar el QR:', error);
-
-        this.qrErrorMessage =
-          'No fue posible generar el código QR. Puedes copiar el enlace privado.';
-        this.generatingQr = false;
-        this.cdr.detectChanges();
-      });
+  closeQrModal(): void {
+    this.link.set(null);
   }
 
   async copyAccessLink(): Promise<void> {
-    if (!this.createdAccessUrl) {
+    try {
+      await navigator.clipboard.writeText(this.link()!.access_url);
+      this.copyMessage.set('Enlace copiado correctamente.');
+    } catch {
+      this.copyMessage.set('No se pudo copiar. Selecciona el enlace y cópialo manualmente.');
+    }
+  }
+
+  private requestLink(sessionId: string, regenerate: boolean): void {
+    if (this.qrBusy()) {
       return;
     }
 
+    this.qrBusy.set(sessionId);
+    this.actionError.set('');
+    this.qrErrorMessage.set('');
+
+    const request = regenerate
+      ? this.api.regenerateAccessLink(sessionId)
+      : this.api.getAccessLink(sessionId);
+
+    request.subscribe({
+      next: (link) => {
+        this.qrBusy.set(null);
+        this.showQr(link);
+      },
+      error: () => {
+        this.qrBusy.set(null);
+        const message = 'No fue posible obtener el enlace. Inténtalo nuevamente.';
+        if (regenerate) {
+          this.qrErrorMessage.set(message);
+        } else {
+          this.actionError.set(message);
+        }
+      },
+    });
+  }
+
+  private async showQr(link: AccessLink): Promise<void> {
+    this.link.set(link);
+    this.qrCode.set('');
+    this.qrErrorMessage.set('');
+    this.copyMessage.set('');
+
     try {
-      await navigator.clipboard.writeText(this.createdAccessUrl);
-      this.copyMessage = 'Enlace copiado correctamente.';
+      const image = await QRCode.toDataURL(link.access_url, { width: 300, margin: 2 });
+      if (this.link() === link) {
+        this.qrCode.set(image);
+      }
     } catch {
-      this.copyMessage =
-        'No se pudo copiar automáticamente. Selecciona y copia el enlace manualmente.';
+      this.qrErrorMessage.set('No fue posible generar el QR. Puedes copiar el enlace.');
     }
-
-    this.cdr.detectChanges();
   }
 
-  get activeSessions(): number {
-    return this.sessions.filter((session) => session.active).length;
-  }
-
-  formatDate(date: string): string {
-    return new Intl.DateTimeFormat('es-CO', {
-      dateStyle: 'medium',
-      timeZone: 'America/Bogota',
-    }).format(new Date(date));
-  }
+  // Eliminar
 
   requestDeleteSession(session: TattooSession): void {
-    this.selectedSessionForDeletion = session;
-    this.deleteErrorMessage = '';
-    this.cdr.detectChanges();
+    this.deleteErrorMessage.set('');
+    this.sessionToDelete.set(session);
   }
 
   cancelDeleteSession(): void {
-    if (this.deletingSessionId) {
-      return;
+    if (!this.deleting()) {
+      this.sessionToDelete.set(null);
     }
-
-    this.selectedSessionForDeletion = null;
-    this.deleteErrorMessage = '';
-    this.cdr.detectChanges();
   }
 
   confirmDeleteSession(): void {
-    const session = this.selectedSessionForDeletion;
+    const session = this.sessionToDelete();
 
-    if (!session || this.deletingSessionId) {
+    if (!session || this.deleting()) {
       return;
     }
 
-    this.deletingSessionId = session.session_id;
-    this.deleteErrorMessage = '';
-    this.cdr.detectChanges();
+    this.deleting.set(true);
+    this.deleteErrorMessage.set('');
 
-    this.tattooSessionService
-      .deleteSession(session.session_id, this.artistId)
-      .subscribe({
-        next: () => {
-          this.sessions = this.sessions.filter(
-            (item) => item.session_id !== session.session_id,
-          );
-
-          this.selectedSessionForDeletion = null;
-          this.deletingSessionId = null;
-          this.successMessage = 'Seguimiento eliminado correctamente.';
-          this.cdr.detectChanges();
-        },
-        error: (error) => {
-          console.error('Error al eliminar el seguimiento:', error);
-
-          this.deleteErrorMessage =
-            error.status === 404
-              ? 'Este seguimiento ya no existe o no está disponible.'
-              : 'No fue posible eliminar el seguimiento. Inténtalo nuevamente.';
-
-          this.deletingSessionId = null;
-          this.cdr.detectChanges();
-        },
-      });
+    this.api.deleteSession(session.session_id).subscribe({
+      next: () => {
+        this.sessions.update((items) =>
+          items.filter((item) => item.session_id !== session.session_id),
+        );
+        this.deleting.set(false);
+        this.sessionToDelete.set(null);
+        this.successMessage.set('Seguimiento eliminado correctamente.');
+      },
+      error: () => {
+        this.deleting.set(false);
+        this.deleteErrorMessage.set('No fue posible eliminar el seguimiento. Inténtalo nuevamente.');
+      },
+    });
   }
 }

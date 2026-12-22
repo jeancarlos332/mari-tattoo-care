@@ -1,3 +1,12 @@
+@if (!hasAccess()) {
+<section class="dashboard">
+  <div class="empty-state">
+    <div class="empty-icon">♡</div>
+    <h3>Este panel es privado</h3>
+    <p>Mari, ábrelo con tu enlace privado. Este dispositivo lo recordará.</p>
+  </div>
+</section>
+} @else {
 <section class="dashboard">
   <header class="dashboard-header">
     <div>
@@ -12,19 +21,30 @@
     </button>
   </header>
 
-  <p *ngIf="successMessage" class="success-message page-message" role="status">
-    {{ successMessage }}
+  <app-reminders-card audience="mari" />
+
+  <p *ngIf="successMessage()" class="success-message page-message" role="status">
+    {{ successMessage() }}
+  </p>
+
+  <p *ngIf="actionError()" class="error-message action-error" role="alert">
+    {{ actionError() }}
   </p>
 
   <div class="stats">
     <article class="stat-card">
-      <span class="stat-label">Tatuajes registrados</span>
-      <strong>{{ sessions.length }}</strong>
+      <span class="stat-label">Registrados</span>
+      <strong>{{ sessions().length }}</strong>
     </article>
 
     <article class="stat-card">
-      <span class="stat-label">Seguimientos activos</span>
-      <strong>{{ activeSessions }}</strong>
+      <span class="stat-label">Activos</span>
+      <strong>{{ activeCount() }}</strong>
+    </article>
+
+    <article class="stat-card" [class.attention]="reviewCount() > 0">
+      <span class="stat-label">Por revisar</span>
+      <strong>{{ reviewCount() }}</strong>
     </article>
   </div>
 
@@ -35,21 +55,21 @@
         <p>Consulta los clientes que tienen seguimiento.</p>
       </div>
 
-      <button class="refresh-button" type="button" (click)="loadSessions()" [disabled]="loading">
-        {{ loading ? 'Cargando...' : 'Actualizar' }}
+      <button class="refresh-button" type="button" (click)="loadSessions()" [disabled]="loading()">
+        {{ loading() ? 'Cargando...' : 'Actualizar' }}
       </button>
     </div>
 
-    <p *ngIf="loading" class="status-message">Cargando seguimientos...</p>
+    <p *ngIf="loading()" class="status-message">Cargando seguimientos...</p>
 
-    <div *ngIf="errorMessage && !loading" class="error-message">
-      <p>{{ errorMessage }}</p>
+    <div *ngIf="errorMessage() && !loading()" class="error-message">
+      <p>{{ errorMessage() }}</p>
       <button type="button" class="refresh-button" (click)="loadSessions()">
         Intentar nuevamente
       </button>
     </div>
 
-    <div *ngIf="!loading && !errorMessage && sessions.length === 0" class="empty-state">
+    <div *ngIf="!loading() && !errorMessage() && sessions().length === 0" class="empty-state">
       <div class="empty-icon">♡</div>
       <h3>Aún no hay tatuajes registrados</h3>
       <p>Agrega el primer tatuaje para iniciar su seguimiento.</p>
@@ -58,8 +78,8 @@
       </button>
     </div>
 
-    <div *ngIf="!loading && !errorMessage && sessions.length > 0" class="session-list">
-      <article class="session-card" *ngFor="let session of sessions">
+    <div *ngIf="!loading() && !errorMessage() && sessions().length > 0" class="session-list">
+      <article class="session-card" *ngFor="let session of orderedSessions()">
         <div class="session-top">
           <div class="client-avatar">
             {{ session.client_name.charAt(0).toUpperCase() }}
@@ -72,8 +92,12 @@
             </p>
           </div>
 
-          <span class="status-pill" [class.inactive]="!session.active">
-            {{ session.active ? 'Activo' : 'Inactivo' }}
+          <span
+            class="status-pill"
+            [class.inactive]="session.finished"
+            [class.due]="session.review_due"
+          >
+            {{ session.finished ? 'Terminado' : session.review_due ? 'Por revisar' : 'Activo' }}
           </span>
         </div>
 
@@ -87,42 +111,113 @@
 
         <p class="detail">
           <strong>Seguimiento:</strong>
-          {{ session.follow_up_days }} días
+          @if (session.finished) {
+            {{ session.follow_up_days }} días completados
+          } @else {
+            día {{ session.day_number }} de {{ session.follow_up_days }}
+          }
+          · {{ session.photo_count }} {{ session.photo_count === 1 ? 'foto' : 'fotos' }}
+          @if (session.last_photo_at) {
+            · última: {{ formatDate(session.last_photo_at) }}
+          }
+        </p>
+
+        <p *ngIf="session.last_reviewed_at" class="detail">
+          <strong>Última revisión:</strong> {{ formatDate(session.last_reviewed_at) }}
         </p>
 
         <div class="session-actions">
-          <button
-            class="access-button view-qr-button"
-            type="button"
-            (click)="openSessionQr(session)"
-            [disabled]="!!accessActionSessionId || !session.active"
-          >
-            {{ accessActionSessionId === session.session_id ? 'Cargando QR...' : 'Ver QR' }}
+          <button class="access-button view-qr-button" type="button" (click)="openLogs(session)">
+            Ver evolución
           </button>
 
           <button
-            class="delete-button"
+            class="access-button"
             type="button"
-            (click)="requestDeleteSession(session)"
-            [disabled]="!!deletingSessionId || !!accessActionSessionId"
+            (click)="openSessionQr(session)"
+            [disabled]="!!qrBusy()"
           >
+            {{ qrBusy() === session.session_id ? 'Cargando...' : 'Ver QR' }}
+          </button>
+
+          <button class="delete-button" type="button" (click)="requestDeleteSession(session)">
             Eliminar
           </button>
         </div>
-
-        <p
-          *ngIf="copyMessage && selectedSessionForQr?.session_id === session.session_id"
-          class="session-copy-message"
-          role="status"
-        >
-          {{ copyMessage }}
-        </p>
       </article>
     </div>
   </section>
 </section>
 
-<div *ngIf="showCreateModal" class="modal-backdrop" (click)="closeCreateModal()">
+<div *ngIf="openedSession() as session" class="modal-backdrop" (click)="closeLogs()">
+  <section
+    class="modal logs-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="logs-modal-title"
+    (click)="$event.stopPropagation()"
+  >
+    <header class="modal-header">
+      <div>
+        <p class="eyebrow">EVOLUCIÓN</p>
+        <h2 id="logs-modal-title">{{ session.client_name }}</h2>
+        <p class="modal-subtitle">
+          {{ session.tattoo_description || 'Tatuaje' }} · {{ formatDate(session.tattooed_at) }}
+        </p>
+      </div>
+
+      <button class="close-button" type="button" aria-label="Cerrar" (click)="closeLogs()">
+        ×
+      </button>
+    </header>
+
+    <p *ngIf="loadingLogs()" class="status-message">Cargando fotos...</p>
+
+    @if (!loadingLogs() && !logsError() && logs().length === 0) {
+      <p class="status-message">{{ session.client_name }} aún no ha subido fotos.</p>
+    }
+
+    @for (log of logs(); track log.day_number) {
+      <article class="log">
+        <h3>
+          Día {{ log.day_number }} <span>{{ formatDate(log.recorded_at) }}</span>
+        </h3>
+        @if (log.photo_id; as photoId) {
+          @defer (on viewport) {
+            <app-private-photo
+              [photoId]="photoId"
+              [sessionId]="session.session_id"
+              [alt]="'Tatuaje de ' + session.client_name + ', día ' + log.day_number"
+            />
+          } @placeholder {
+            <div class="log-placeholder"></div>
+          }
+        }
+        @if (log.observation) {
+          <p class="log-note">{{ log.observation }}</p>
+        }
+      </article>
+    }
+
+    <p *ngIf="logsError()" class="error-message" role="alert">{{ logsError() }}</p>
+
+    <footer class="modal-actions logs-actions">
+      <button class="cancel-button" type="button" (click)="closeLogs()">Cerrar</button>
+      @if (!session.finished) {
+        <button
+          class="save-button"
+          type="button"
+          [disabled]="reviewing() || loadingLogs()"
+          (click)="markReviewed(session)"
+        >
+          {{ reviewing() ? 'Guardando...' : 'Marcar como revisado' }}
+        </button>
+      }
+    </footer>
+  </section>
+</div>
+
+<div *ngIf="showCreateModal()" class="modal-backdrop" (click)="closeCreateModal()">
   <section
     class="modal"
     role="dialog"
@@ -141,7 +236,7 @@
         class="close-button"
         type="button"
         aria-label="Cerrar ventana"
-        [disabled]="saving"
+        [disabled]="saving()"
         (click)="closeCreateModal()"
       >
         ×
@@ -159,7 +254,7 @@
           placeholder="Nombre del cliente"
           minlength="2"
           maxlength="150"
-          autocomplete="name"
+          autocomplete="off"
           required
           autofocus
         />
@@ -174,13 +269,13 @@
           [(ngModel)]="clientPhone"
           placeholder="300 123 4567"
           maxlength="30"
-          autocomplete="tel"
+          autocomplete="off"
         />
       </div>
 
       <div class="field">
         <label for="tattooedAt">Fecha del tatuaje *</label>
-        <input id="tattooedAt" name="tattooedAt" type="date" [(ngModel)]="tattooedAt" required />
+        <input id="tattooedAt" name="tattooedAt" type="date" [(ngModel)]="tattooedAt" [max]="today" required />
       </div>
 
       <div class="field">
@@ -200,22 +295,22 @@
         Seguimiento configurado automáticamente por 30 días.
       </div>
 
-      <p *ngIf="saveErrorMessage" class="error-message" role="alert">
-        {{ saveErrorMessage }}
+      <p *ngIf="saveErrorMessage()" class="error-message" role="alert">
+        {{ saveErrorMessage() }}
       </p>
 
       <footer class="modal-actions">
         <button
           class="cancel-button"
           type="button"
-          [disabled]="saving"
+          [disabled]="saving()"
           (click)="closeCreateModal()"
         >
           Cancelar
         </button>
 
-        <button class="save-button" type="submit" [disabled]="sessionForm.invalid || saving">
-          {{ saving ? 'Guardando...' : 'Guardar tatuaje' }}
+        <button class="save-button" type="submit" [disabled]="sessionForm.invalid || saving()">
+          {{ saving() ? 'Guardando...' : 'Guardar tatuaje' }}
         </button>
       </footer>
     </form>
@@ -223,7 +318,7 @@
 </div>
 
 <div
-  *ngIf="selectedSessionForDeletion as selectedSession"
+  *ngIf="sessionToDelete() as selectedSession"
   class="modal-backdrop"
   (click)="cancelDeleteSession()"
 >
@@ -245,19 +340,19 @@
     </p>
 
     <p class="delete-warning">
-      Se eliminarán los datos de este tatuaje y sus registros relacionados. Si el cliente tiene
+      Se eliminarán también todas sus fotos y observaciones. Si el cliente tiene
       otros tatuajes registrados, estos se conservarán.
     </p>
 
-    <p *ngIf="deleteErrorMessage" class="error-message" role="alert">
-      {{ deleteErrorMessage }}
+    <p *ngIf="deleteErrorMessage()" class="error-message" role="alert">
+      {{ deleteErrorMessage() }}
     </p>
 
     <footer class="modal-actions">
       <button
         class="cancel-button"
         type="button"
-        [disabled]="!!deletingSessionId"
+        [disabled]="deleting()"
         (click)="cancelDeleteSession()"
       >
         Cancelar
@@ -266,16 +361,16 @@
       <button
         class="confirm-delete-button"
         type="button"
-        [disabled]="!!deletingSessionId"
+        [disabled]="deleting()"
         (click)="confirmDeleteSession()"
       >
-        {{ deletingSessionId === selectedSession.session_id ? 'Eliminando...' : 'Sí, eliminar' }}
+        {{ deleting() ? 'Eliminando...' : 'Sí, eliminar' }}
       </button>
     </footer>
   </section>
 </div>
 
-<div *ngIf="showQrModal" class="modal-backdrop qr-backdrop" (click)="closeQrModal()">
+<div *ngIf="link() as access" class="modal-backdrop qr-backdrop" (click)="closeQrModal()">
   <section
     class="modal qr-modal"
     role="dialog"
@@ -285,7 +380,7 @@
   >
     <header class="modal-header">
       <div>
-        <p class="eyebrow">SEGUIMIENTO CREADO</p>
+        <p class="eyebrow">ACCESO DEL CLIENTE</p>
         <h2 id="qr-modal-title">Código QR del cliente</h2>
         <p class="modal-subtitle">Muestra este código para que el cliente abra su seguimiento.</p>
       </div>
@@ -297,22 +392,22 @@
 
     <div class="qr-client">
       <span class="qr-client-label">CLIENTE</span>
-      <strong>{{ createdClientName }}</strong>
+      <strong>{{ access.client_name }}</strong>
     </div>
 
     <div class="qr-image-container">
-      <p *ngIf="generatingQr" class="status-message">Generando código QR...</p>
+      <p *ngIf="!qrCode() && !qrErrorMessage()" class="status-message">Generando código QR...</p>
 
       <img
-        *ngIf="createdQrCode"
-        [src]="createdQrCode"
+        *ngIf="qrCode()"
+        [src]="qrCode()"
         alt="Código QR privado para abrir el seguimiento del tatuaje"
         class="qr-image"
       />
     </div>
 
-    <p *ngIf="qrErrorMessage" class="error-message" role="alert">
-      {{ qrErrorMessage }}
+    <p *ngIf="qrErrorMessage()" class="error-message" role="alert">
+      {{ qrErrorMessage() }}
     </p>
 
     <div class="qr-link-section">
@@ -320,7 +415,7 @@
       <input
         id="privateAccessLink"
         type="text"
-        [value]="createdAccessUrl"
+        [value]="access.access_url"
         readonly
         (focus)="$any($event.target).select()"
       />
@@ -329,18 +424,27 @@
         Copiar enlace
       </button>
 
-      <p *ngIf="copyMessage" class="qr-copy-message" role="status">
-        {{ copyMessage }}
+      <p *ngIf="copyMessage()" class="qr-copy-message" role="status">
+        {{ copyMessage() }}
       </p>
     </div>
 
     <p class="qr-expiration">
-      Vence el {{ createdAccessExpiresAt | date: 'dd/MM/yyyy, h:mm a' }}. El enlace es privado:
+      Vence el {{ formatDate(access.access_expires_at) }}. El enlace es privado:
       compártelo solo con este cliente.
     </p>
 
     <footer class="modal-actions">
-      <button class="cancel-button" type="button" (click)="closeQrModal()">Cerrar</button>
+      <button
+        class="cancel-button"
+        type="button"
+        [disabled]="!!qrBusy()"
+        (click)="regenerateLink()"
+      >
+        Crear enlace nuevo
+      </button>
+      <button class="save-button" type="button" (click)="closeQrModal()">Listo</button>
     </footer>
   </section>
 </div>
+}

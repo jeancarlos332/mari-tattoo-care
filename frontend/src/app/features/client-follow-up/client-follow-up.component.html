@@ -1,146 +1,146 @@
-
 <section class="page-content">
-  <a class="back-link" routerLink="/">← Volver al inicio</a>
-
-  @if (loading) {
+  @if (loading()) {
     <div class="access-state">
       <p class="eyebrow">MARI TATTOO CARE</p>
       <h1>Abriendo tu seguimiento...</h1>
-      <p>Estamos verificando tu acceso privado.</p>
     </div>
-  } @else if (accessError) {
+  } @else if (accessError()) {
     <div class="access-state access-error">
       <p class="eyebrow">ACCESO PRIVADO</p>
       <h1>No pudimos abrir tu seguimiento</h1>
-      <p>{{ accessError }}</p>
+      <p>{{ accessError() }}</p>
       <a class="home-link" routerLink="/">Volver al inicio</a>
     </div>
-  } @else if (access) {
+  } @else if (followUp(); as data) {
     <div class="page-heading">
-      <span class="eyebrow">TU SEGUIMIENTO PERSONAL</span>
+      <span class="eyebrow">
+        {{ data.finished ? 'SEGUIMIENTO TERMINADO' : 'DÍA ' + data.day_number + ' DE ' + data.follow_up_days }}
+      </span>
       <h1>Un día a la vez,<br /><em>con cariño.</em></h1>
       <p>
-        Hola, {{ access.client_name }}. Aquí puedes consultar los datos
-        de tu tatuaje y preparar el registro fotográfico de tu evolución.
+        @if (data.finished) {
+          Hola, {{ data.client_name }}. Completaste tu seguimiento. Aquí puedes ver toda la
+          evolución.
+        } @else {
+          Hola, {{ data.client_name }}. Sube una foto cada día para que {{ data.artist_name }}
+          acompañe tu cicatrización.
+        }
       </p>
     </div>
 
-    <div class="session-info-card">
-      <span class="eyebrow">TU TATUAJE</span>
-      <h2>{{ access.tattoo_description || 'Seguimiento de cicatrización' }}</h2>
+    @if (!data.finished) {
+      <app-reminders-card audience="client" />
 
-      <p>
-        <strong>Artista:</strong> {{ access.artist_name }}
-      </p>
-      <p>
-        <strong>Fecha del tatuaje:</strong>
-        {{ formatDate(access.tattooed_at) }}
-      </p>
-      <p>
-        <strong>Duración del seguimiento:</strong>
-        {{ access.follow_up_days }} días
-      </p>
-    </div>
-
-    <div class="notice-card">
-      <span class="notice-icon">✦</span>
-      <div>
-        <strong>Antes de tomar tu foto</strong>
-        <p>
-          Busca luz natural, evita sombras fuertes y procura que el tatuaje
-          ocupe buena parte de la imagen.
-        </p>
-      </div>
-    </div>
-
-    <div class="photo-card">
-      <div class="photo-card-heading">
-        <div>
-          <span class="eyebrow">REGISTRO FOTOGRÁFICO</span>
+      <div class="photo-card">
+        <div class="photo-card-heading">
           <h2>La foto de hoy</h2>
-        </div>
-        <span class="date-pill">{{ today | date:'d MMM' }}</span>
-      </div>
-
-      @if (selectedPhoto) {
-        <div class="photo-preview">
-          <img
-            [src]="selectedPhoto"
-            alt="Vista previa de la fotografía del tatuaje"
-          />
+          <span class="date-pill">Día {{ data.day_number }}</span>
         </div>
 
-        <p class="file-name">{{ selectedFileName }}</p>
+        @if (justSaved()) {
+          <div class="inline-success saved" role="status">
+            ¡Listo! {{ data.artist_name }} ya puede ver tu foto de hoy.
+          </div>
+        }
 
-        <div class="photo-actions">
-          <label class="button button-outline upload-button">
-            Cambiar foto
+        @if (preview()) {
+          <div class="photo-preview">
+            <img [src]="preview()" alt="Vista previa de la foto del tatuaje" />
+          </div>
+        } @else if (todayLog()?.photo_id; as photoId) {
+          @for (id of [photoId]; track id) {
+            <app-private-photo [photoId]="id" alt="Tu foto de hoy" />
+          }
+          @if (todayLog()?.observation) {
+            <p class="log-note">{{ todayLog()?.observation }}</p>
+          }
+        }
+
+        @if (preview()) {
+          <label class="field-label" for="observation">¿Cómo sientes tu tatuaje hoy? (opcional)</label>
+          <textarea
+            id="observation"
+            name="observation"
+            [ngModel]="observation()"
+            (ngModelChange)="observation.set($event)"
+            placeholder="Describe brevemente cómo te sientes..."
+            rows="3"
+            maxlength="1000"
+          ></textarea>
+
+          <div class="photo-actions">
+            <button class="button button-dark" type="button" [disabled]="saving()" (click)="save()">
+              {{ saving() ? 'Enviando...' : 'Enviar foto' }}
+            </button>
+            <button
+              class="button button-outline"
+              type="button"
+              [disabled]="saving()"
+              (click)="clearPhoto()"
+            >
+              Cancelar
+            </button>
+          </div>
+        } @else {
+          <label [class]="todayLog() ? 'button button-outline upload-button' : 'upload-zone'">
+            @if (preparing()) {
+              Preparando foto...
+            } @else if (todayLog()) {
+              Cambiar la foto de hoy
+            } @else {
+              <span class="upload-icon" aria-hidden="true">↑</span>
+              <strong>Toma o elige una foto</strong>
+              <span>Con luz natural, sin sombras y de cerca</span>
+            }
             <input
               type="file"
               accept="image/*"
+              [disabled]="preparing()"
               (change)="onPhotoSelected($event)"
             />
           </label>
+        }
 
-          <button
-            class="button button-dark"
-            type="button"
-            (click)="confirmPhotoPreview()"
-          >
-            Confirmar vista previa
-          </button>
-        </div>
-      } @else {
-        <label class="upload-zone">
-          <span class="upload-icon">↑</span>
-          <strong>Selecciona una fotografía</strong>
-          <span>Desde la galería de tu dispositivo · Máximo 10 MB</span>
-          <input
-            type="file"
-            accept="image/*"
-            (change)="onPhotoSelected($event)"
-          />
-        </label>
-      }
-
-      @if (photoError) {
-        <p class="error-message" role="alert">{{ photoError }}</p>
-      }
-
-      @if (photoConfirmed) {
-        <div class="inline-success" role="status">
-          Vista previa confirmada. La fotografía todavía no se ha enviado
-          ni guardado.
-        </div>
-      }
-
-      <label class="field-label" for="observation">
-        ¿Cómo sientes tu tatuaje hoy? (opcional)
-      </label>
-
-      <textarea
-        id="observation"
-        name="observation"
-        [(ngModel)]="observation"
-        placeholder="Describe brevemente cómo te sientes..."
-        rows="3"
-        maxlength="1000"
-      ></textarea>
-
-      <p class="privacy-note">
-        La fotografía y la observación todavía son una vista previa local.
-        No se han enviado ni guardado.
-      </p>
-    </div>
+        @if (photoError()) {
+          <p class="error-message" role="alert">{{ photoError() }}</p>
+        }
+      </div>
+    }
 
     <div class="care-reminder">
       <strong>Una nota importante</strong>
       <p>
-        Si tienes dolor que aumenta, enrojecimiento que se extiende,
-        pus o fiebre, busca valoración médica. No esperes una respuesta
-        de la aplicación.
+        Si tienes dolor que aumenta, enrojecimiento que se extiende, pus o fiebre, busca valoración
+        médica. No esperes una respuesta de la aplicación.
       </p>
     </div>
-  }
 
+    @if (previousLogs().length) {
+      <div class="photo-card">
+        <h2>Tu evolución</h2>
+        @for (log of previousLogs(); track log.day_number) {
+          <article class="log">
+            <h3>Día {{ log.day_number }} <span>{{ formatDate(log.recorded_at) }}</span></h3>
+            @if (log.photo_id; as photoId) {
+              @defer (on viewport) {
+                <app-private-photo [photoId]="photoId" [alt]="'Foto del día ' + log.day_number" />
+              } @placeholder {
+                <div class="log-placeholder"></div>
+              }
+            }
+            @if (log.observation) {
+              <p class="log-note">{{ log.observation }}</p>
+            }
+          </article>
+        }
+      </div>
+    }
+
+    <div class="session-info-card">
+      <span class="eyebrow">TU TATUAJE</span>
+      <h2>{{ data.tattoo_description || 'Seguimiento de cicatrización' }}</h2>
+      <p><strong>Artista:</strong> {{ data.artist_name }}</p>
+      <p><strong>Fecha del tatuaje:</strong> {{ formatDate(data.tattooed_at) }}</p>
+    </div>
+  }
 </section>

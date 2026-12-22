@@ -1,5 +1,6 @@
-
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
+from psycopg.rows import dict_row
 
 from app.config import settings
 
@@ -70,36 +71,68 @@ SCHEMA_STATEMENTS = [
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        -- NULL: dispositivo de Mari. Con valor: dispositivo del cliente.
+        session_id UUID REFERENCES tattoo_sessions(id) ON DELETE CASCADE,
+        endpoint TEXT NOT NULL,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS push_subscriptions_device_idx
+    ON push_subscriptions (COALESCE(session_id::text, 'mari'), endpoint)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sent_reminders (
+        session_id UUID NOT NULL
+            REFERENCES tattoo_sessions(id) ON DELETE CASCADE,
+        kind VARCHAR(20) NOT NULL,
+        sent_on DATE NOT NULL,
+        PRIMARY KEY (session_id, kind, sent_on)
+    )
+    """,
+    "ALTER TABLE access_tokens ADD COLUMN IF NOT EXISTS token_encrypted TEXT",
+    "ALTER TABLE photos ADD COLUMN IF NOT EXISTS data BYTEA",
+    "ALTER TABLE tattoo_sessions ADD COLUMN IF NOT EXISTS last_reviewed_at TIMESTAMPTZ",
+    "CREATE INDEX IF NOT EXISTS photos_daily_log_idx ON photos (daily_log_id)",
+    "CREATE INDEX IF NOT EXISTS access_tokens_session_idx ON access_tokens (session_id)",
 ]
 
 
-def check_database_connection() -> bool:
-    with psycopg.connect(
-        settings.database_url,
-        connect_timeout=10,
-        port=5432,
-        sslmode="require",
-        channel_binding="disable",
-    ) as connection:
-        result = connection.execute("SELECT 1").fetchone()
+def database_connection() -> psycopg.Connection:
+    """Conexión con filas como diccionario. Confirma al salir del `with`."""
+    options = conninfo_to_dict(settings.database_url)
+    local = options.get("host", "localhost") in ("localhost", "127.0.0.1")
+    options.setdefault("sslmode", "prefer" if local else "require")
+    options["channel_binding"] = "disable"
+    options.setdefault("connect_timeout", 10)
 
-    return result == (1,)
+    return psycopg.connect(**options, row_factory=dict_row)
+
+
+def check_database_connection() -> bool:
+    with database_connection() as connection:
+        return connection.execute("SELECT 1 AS ok").fetchone() == {"ok": 1}
 
 
 def initialize_database() -> None:
-    with psycopg.connect(
-        settings.database_url,
-        connect_timeout=10,
-        port=5432,
-        sslmode="require",
-        channel_binding="disable",
-    ) as connection:
+    """Crea o actualiza las tablas y registra a Mari. Se puede repetir."""
+    with database_connection() as connection:
+        # Evita que dos procesos creen las tablas a la vez.
+        connection.execute("SELECT pg_advisory_xact_lock(7265001)")
+
         for statement in SCHEMA_STATEMENTS:
             connection.execute(statement)
 
         connection.execute(
             """
-            ALTER TABLE access_tokens
-            ADD COLUMN IF NOT EXISTS token_encrypted TEXT
-            """
+            INSERT INTO artists (id, name, email)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (settings.artist_id, settings.artist_name, settings.artist_email),
         )

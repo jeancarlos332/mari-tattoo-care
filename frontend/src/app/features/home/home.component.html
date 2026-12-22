@@ -13,11 +13,17 @@
       acompañe tu proceso de cicatrización.
     </p>
 
-    <a class="button button-dark" routerLink="/seguimiento">
-      Comenzar seguimiento <span aria-hidden="true">↗</span>
-    </a>
+    @if (isClient) {
+      <a class="button button-dark" routerLink="/seguimiento">
+        Continuar mi seguimiento <span aria-hidden="true">↗</span>
+      </a>
+    } @else {
+      <p class="hero-description">
+        <strong>Para comenzar, escanea el QR o abre el enlace que te entregó Mari.</strong>
+      </p>
+    }
 
-    <p class="microcopy">Sin crear una cuenta tradicional.</p>
+    <p class="microcopy">Sin crear cuentas ni contraseñas.</p>
   </div>
 
   <div class="hero-art" role="img" aria-label="Ilustración decorativa de Mari Tattoo Care">
@@ -65,14 +71,16 @@
   </div>
 </section>
 
-<section class="access-section">
-  <div>
-    <span class="eyebrow">ESPACIO PROFESIONAL</span>
-    <h2>El cuidado también<br /><em>es parte del arte.</em></h2>
-    <p>Acceso al panel privado de seguimiento de Mari.</p>
-  </div>
+@if (isMari) {
+  <section class="access-section">
+    <div>
+      <span class="eyebrow">ESPACIO PROFESIONAL</span>
+      <h2>El cuidado también<br /><em>es parte del arte.</em></h2>
+      <p>Acceso al panel privado de seguimiento de Mari.</p>
+    </div>
 
-  <a class="button button-outline" routerLink="/mari">
-    Panel de Mari <span aria-hidden="true">→</span>
-  </a>
-</section>
+    <a class="button button-outline" routerLink="/mari">
+      Panel de Mari <span aria-hidden="true">→</span>
+    </a>
+  </section>
+}

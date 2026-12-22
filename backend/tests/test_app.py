@@ -1,0 +1,252 @@
+import json
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from pywebpush import WebPushException
+
+from app import push
+from app.calendar import local_now
+from app.config import settings
+from app.database import database_connection
+from app.reminders import send_due_reminders
+from tests.conftest import MARI
+
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
+KEYS = {"p256dh": "clave", "auth": "auth"}
+
+
+def create(api, days_ago=0, **extra):
+    """Registra un tatuaje; devuelve su id y las cabeceras del cliente."""
+    moment = local_now().replace(hour=0, minute=1) - timedelta(days=days_ago)
+    response = api.post(
+        "/api/tattoo-sessions",
+        headers=MARI,
+        json={"client_name": "Ana", "tattooed_at": moment.isoformat(), **extra},
+    )
+    assert response.status_code == 201, response.text
+    data = response.json()
+    return data["session_id"], client_headers(data["access_url"])
+
+
+def client_headers(url):
+    return {"X-Follow-Up-Token": url.split("token=")[1]}
+
+
+def upload(api, client, data=JPEG, observation=""):
+    return api.put(
+        "/api/follow-up/today",
+        headers=client,
+        files={"photo": ("foto.jpg", data, "image/jpeg")},
+        data={"observation": observation},
+    )
+
+
+def subscribe(api, path, headers, device="d1"):
+    response = api.post(
+        path,
+        headers=headers,
+        json={"endpoint": f"https://fcm.googleapis.com/fcm/send/{device}", "keys": KEYS},
+    )
+    assert response.status_code == 204, response.text
+
+
+def subscribe_mari(api):
+    subscribe(api, "/api/tattoo-sessions/push-subscription", MARI, "mari")
+
+
+def subscribe_client(api, client, device="d1"):
+    subscribe(api, "/api/follow-up/push-subscription", client, device)
+
+
+def at(hour, days=0):
+    return local_now().replace(hour=hour, minute=0) + timedelta(days=days)
+
+
+def notice(item):
+    return json.loads(item["data"])["notification"]
+
+
+def test_panel_requires_private_link(api):
+    session_id, _ = create(api)
+    for method, path in [
+        ("GET", ""),
+        ("POST", ""),
+        ("GET", f"/{session_id}/access-link"),
+        ("GET", f"/{session_id}/logs"),
+        ("DELETE", f"/{session_id}"),
+        ("POST", f"/{session_id}/review"),
+        ("POST", "/push-subscription"),
+    ]:
+        for headers in ({}, {"X-Panel-Key": "otra"}):
+            url = f"/api/tattoo-sessions{path}"
+            assert api.request(method, url, headers=headers).status_code == 401
+
+
+def test_photo_reaches_mari(api):
+    session_id, client = create(api, days_ago=2)
+    assert upload(api, client, observation="  Pica un poco ").status_code == 200
+
+    logs = api.get(f"/api/tattoo-sessions/{session_id}/logs", headers=MARI).json()
+    assert [(log["day_number"], log["observation"]) for log in logs] == [
+        (3, "Pica un poco")
+    ]
+    photo = api.get(
+        f"/api/tattoo-sessions/{session_id}/photos/{logs[0]['photo_id']}", headers=MARI
+    )
+    assert photo.content == JPEG
+    assert photo.headers["content-type"] == "image/jpeg"
+
+
+def test_second_photo_replaces_todays(api):
+    _, client = create(api)
+    upload(api, client)
+    logs = upload(api, client, JPEG + b"nueva").json()["logs"]
+    assert len(logs) == 1
+    photo = api.get(f"/api/follow-up/photos/{logs[0]['photo_id']}", headers=client)
+    assert photo.content.endswith(b"nueva")
+
+
+def test_client_cannot_see_other_clients_photo(api):
+    _, ana = create(api)
+    _, luis = create(api)
+    photo_id = upload(api, ana).json()["logs"][0]["photo_id"]
+    assert api.get(f"/api/follow-up/photos/{photo_id}", headers=luis).status_code == 404
+
+
+def test_rejects_bad_uploads(api):
+    _, client = create(api)
+    assert upload(api, client, b"<html>").status_code == 422
+    assert upload(api, client, JPEG + b"0" * 5 * 1024 * 1024).status_code == 413
+    _, finished = create(api, days_ago=30)
+    assert upload(api, finished).status_code == 409
+
+
+def test_rejects_future_date(api):
+    moment = (local_now() + timedelta(days=1)).isoformat()
+    response = api.post(
+        "/api/tattoo-sessions",
+        headers=MARI,
+        json={"client_name": "Ana", "tattooed_at": moment},
+    )
+    assert response.status_code == 422
+
+
+def test_link_is_stable_and_regenerating_revokes_it(api):
+    session_id, client = create(api)
+    path = f"/api/tattoo-sessions/{session_id}/access-link"
+    assert client_headers(api.get(path, headers=MARI).json()["access_url"]) == client
+
+    subscribe_client(api, client)
+    new = client_headers(api.post(f"{path}/regenerate", headers=MARI).json()["access_url"])
+    assert api.get("/api/follow-up", headers=client).status_code == 404
+    assert api.get("/api/follow-up", headers=new).status_code == 200
+    with database_connection() as connection:
+        assert not connection.execute("SELECT 1 FROM push_subscriptions").fetchall()
+
+
+def test_delete_removes_everything(api):
+    session_id, client = create(api)
+    upload(api, client)
+    url = f"/api/tattoo-sessions/{session_id}"
+    assert api.delete(url, headers=MARI).status_code == 204
+    with database_connection() as connection:
+        for table in ("clients", "tattoo_sessions", "daily_logs", "photos"):
+            assert not connection.execute(f"SELECT 1 FROM {table}").fetchall()
+
+
+def test_client_reminder_once_a_day_with_link(api, pushes):
+    _, client = create(api, days_ago=1)
+    subscribe_client(api, client)
+
+    assert send_due_reminders(at(8)) == 0
+    assert send_due_reminders(at(10)) == 1
+    assert send_due_reminders(at(11)) == 0
+    assert send_due_reminders(at(22, days=1)) == 0
+    assert send_due_reminders(at(10, days=1)) == 1
+
+    url = notice(pushes[0])["data"]["onActionClick"]["default"]["url"]
+    assert client_headers(url) == client
+
+
+def test_no_client_reminder_after_photo_or_end(api, pushes):
+    _, client = create(api, days_ago=1)
+    subscribe_client(api, client)
+    upload(api, client)
+    _, finished = create(api, days_ago=30)
+    subscribe_client(api, finished, "d2")
+    assert send_due_reminders(at(10)) == 0
+
+
+def test_mari_is_told_on_day_three_and_four(api, pushes):
+    create(api, days_ago=0)
+    subscribe_mari(api)
+    assert [send_due_reminders(at(9, days=day)) for day in range(7)] == [
+        0, 0, 0, 1, 1, 0, 0,
+    ]
+    assert notice(pushes[0])["title"] == "Revisa el tatuaje de Ana"
+
+
+def test_review_stops_mari_reminder(api, pushes):
+    session_id, _ = create(api, days_ago=3)
+    subscribe_mari(api)
+    assert send_due_reminders(at(9)) == 1
+    api.post(f"/api/tattoo-sessions/{session_id}/review", headers=MARI)
+    assert send_due_reminders(at(9, days=1)) == 0
+    item = api.get("/api/tattoo-sessions", headers=MARI).json()[0]
+    assert item["review_due"] is False
+
+
+def test_repeating_review(api, pushes, monkeypatch):
+    monkeypatch.setattr(settings, "review_repeat", True)
+    session_id, _ = create(api, days_ago=3)
+    subscribe_mari(api)
+    assert send_due_reminders(at(9)) == 1
+    api.post(f"/api/tattoo-sessions/{session_id}/review", headers=MARI)
+    assert [send_due_reminders(at(9, days=day)) for day in range(1, 7)] == [
+        0, 0, 1, 1, 0, 0,
+    ]
+
+
+def test_undelivered_reminder_is_retried(api, pushes):
+    _, client = create(api, days_ago=1)
+    assert send_due_reminders(at(10)) == 0
+    subscribe_client(api, client)
+    assert send_due_reminders(at(11)) == 1
+
+
+def test_dead_subscription_is_removed(api, monkeypatch):
+    def gone(**_):
+        raise WebPushException("gone", response=SimpleNamespace(status_code=410, text=""))
+
+    monkeypatch.setattr(push, "webpush", gone)
+    subscribe_mari(api)
+    url = "/api/tattoo-sessions/test-notification"
+    assert api.post(url, headers=MARI).status_code == 409
+    with database_connection() as connection:
+        assert not connection.execute("SELECT 1 FROM push_subscriptions").fetchall()
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://fcm.googleapis.com/x",
+        "https://localhost/x",
+        "https://fcm.googleapis.com.malo.com/x",
+        "https://fcm.googleapis.com:8000/x",
+    ],
+)
+def test_rejects_unknown_push_servers(api, endpoint):
+    response = api.post(
+        "/api/tattoo-sessions/push-subscription",
+        headers=MARI,
+        json={"endpoint": endpoint, "keys": KEYS},
+    )
+    assert response.status_code == 422
+
+
+def test_installed_app_opens_private_link(api):
+    data = api.get("/api/manifest", params={"token": "abc"}).json()
+    assert data["start_url"] == "https://app.test/seguimiento?token=abc"
+    data = api.get("/api/manifest", params={"clave": "xyz"}).json()
+    assert data["start_url"] == "https://app.test/mari?clave=xyz"

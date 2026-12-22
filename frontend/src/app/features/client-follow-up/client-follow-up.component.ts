@@ -1,122 +1,148 @@
-
-import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
-import {
-  TattooFollowUpAccess,
-  TattooSessionService,
-} from '../../core/services/tattoo-session.service';
+import { formatDate } from '../../core/format-date';
+import { AccessService } from '../../core/services/access.service';
+import { FollowUp, TattooSessionService } from '../../core/services/tattoo-session.service';
+import { shrinkPhoto } from '../../core/shrink-photo';
+import { PrivatePhotoComponent } from '../../shared/private-photo.component';
+import { RemindersCardComponent } from '../../shared/reminders-card.component';
 
 @Component({
   selector: 'app-client-follow-up',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, PrivatePhotoComponent, RemindersCardComponent],
   templateUrl: './client-follow-up.component.html',
   styleUrl: './client-follow-up.component.css',
 })
 export class ClientFollowUpComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
-  private readonly tattooSessionService = inject(TattooSessionService);
-  private readonly cdr = inject(ChangeDetectorRef);
+  private readonly access = inject(AccessService);
+  private readonly api = inject(TattooSessionService);
 
-  access: TattooFollowUpAccess | null = null;
-  loading = true;
-  accessError = '';
+  readonly formatDate = formatDate;
 
-  selectedPhoto: string | null = null;
-  selectedFileName = '';
-  photoError = '';
-  observation = '';
-  photoConfirmed = false;
+  readonly followUp = signal<FollowUp | null>(null);
+  readonly loading = signal(true);
+  readonly accessError = signal('');
 
-  private objectUrl: string | null = null;
+  readonly preview = signal('');
+  readonly preparing = signal(false);
+  readonly saving = signal(false);
+  readonly justSaved = signal(false);
+  readonly photoError = signal('');
+  readonly observation = signal('');
 
-  readonly today = new Date();
+  readonly todayLog = computed(() => {
+    const data = this.followUp();
+    return data?.logs.find((log) => log.day_number === data.day_number) ?? null;
+  });
+  readonly previousLogs = computed(() => {
+    const data = this.followUp();
+    return data?.logs.filter((log) => log.day_number !== data.day_number) ?? [];
+  });
+
+  private photo: Blob | null = null;
 
   ngOnInit(): void {
-    const token = this.route.snapshot.queryParamMap.get('token');
+    this.access.remember('client', this.route.snapshot.queryParamMap.get('token'));
 
-    if (!token) {
-      this.loading = false;
-      this.accessError =
-        'Este enlace no contiene un código de acceso. Escanea el QR que te entregó Mari.';
+    if (!this.access.get('client')) {
+      this.loading.set(false);
+      this.accessError.set('Escanea el QR o abre el enlace que te entregó Mari.');
       return;
     }
 
-    this.tattooSessionService.getClientFollowUp(token).subscribe({
-      next: (access) => {
-        this.access = access;
-        this.loading = false;
-        this.cdr.detectChanges();
+    this.api.getFollowUp().subscribe({
+      next: (followUp) => {
+        this.show(followUp);
+        this.loading.set(false);
       },
-      error: (error) => {
-        console.error('No fue posible validar el seguimiento:', error);
-
-        this.accessError =
-          error.status === 404
-            ? 'Este enlace venció o ya no está disponible. Contacta a Mari para recibir uno nuevo.'
-            : 'No pudimos cargar tu seguimiento. Comprueba tu conexión e inténtalo de nuevo.';
-
-        this.loading = false;
-        this.cdr.detectChanges();
+      error: (error: HttpErrorResponse) => {
+        if (error.status === 404) {
+          this.access.forget('client');
+          this.accessError.set(
+            'Este enlace venció o ya no está disponible. Pídele a Mari uno nuevo.',
+          );
+        } else {
+          this.accessError.set(
+            'No pudimos cargar tu seguimiento. Comprueba tu conexión e inténtalo de nuevo.',
+          );
+        }
+        this.loading.set(false);
       },
     });
   }
 
-  onPhotoSelected(event: Event): void {
+  async onPhotoSelected(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
-
-    this.photoError = '';
-    this.photoConfirmed = false;
+    input.value = '';
 
     if (!file) {
       return;
     }
 
-    if (!file.type.startsWith('image/')) {
-      this.photoError = 'Selecciona un archivo de imagen válido.';
-      input.value = '';
-      return;
-    }
+    this.photoError.set('');
+    this.justSaved.set(false);
+    this.preparing.set(true);
 
-    if (file.size > 10 * 1024 * 1024) {
-      this.photoError = 'La imagen debe pesar menos de 10 MB.';
-      input.value = '';
-      return;
+    try {
+      const photo = await shrinkPhoto(file);
+      this.clearPhoto();
+      this.photo = photo;
+      this.preview.set(URL.createObjectURL(photo));
+    } catch {
+      this.photoError.set('No pudimos abrir esa imagen. Prueba con otra foto.');
+    } finally {
+      this.preparing.set(false);
     }
-
-    if (this.objectUrl) {
-      URL.revokeObjectURL(this.objectUrl);
-    }
-
-    this.objectUrl = URL.createObjectURL(file);
-    this.selectedPhoto = this.objectUrl;
-    this.selectedFileName = file.name;
   }
 
-  confirmPhotoPreview(): void {
-    if (!this.selectedPhoto) {
-      this.photoError = 'Primero selecciona una fotografía.';
+  save(): void {
+    if (!this.photo || this.saving()) {
       return;
     }
 
-    this.photoConfirmed = true;
-    this.photoError = '';
-  }
+    this.saving.set(true);
+    this.photoError.set('');
 
-  formatDate(date: string): string {
-    return new Intl.DateTimeFormat('es-CO', {
-      dateStyle: 'medium',
-      timeZone: 'America/Bogota',
-    }).format(new Date(date));
+    this.api.saveToday(this.photo, this.observation()).subscribe({
+      next: (followUp) => {
+        this.clearPhoto();
+        this.show(followUp);
+        this.saving.set(false);
+        this.justSaved.set(true);
+      },
+      error: (error: HttpErrorResponse) => {
+        this.photoError.set(
+          error.status === 404
+            ? 'Tu enlace venció. Pídele a Mari uno nuevo.'
+            : error.status === 409
+              ? 'Este seguimiento ya terminó.'
+              : 'No se pudo enviar la foto. Revisa tu conexión e inténtalo de nuevo.',
+        );
+        this.saving.set(false);
+      },
+    });
   }
 
   ngOnDestroy(): void {
-    if (this.objectUrl) {
-      URL.revokeObjectURL(this.objectUrl);
+    this.clearPhoto();
+  }
+
+  private show(followUp: FollowUp): void {
+    this.followUp.set(followUp);
+    this.observation.set(this.todayLog()?.observation ?? '');
+  }
+
+  clearPhoto(): void {
+    if (this.preview()) {
+      URL.revokeObjectURL(this.preview());
     }
+    this.photo = null;
+    this.preview.set('');
   }
 }

@@ -1,6 +1,9 @@
-
 fastapi
 uvicorn[standard]
 pydantic-settings
 python-dotenv
 cryptography
+psycopg[binary]
+python-multipart
+pywebpush
+tzdata

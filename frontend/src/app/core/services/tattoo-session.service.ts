@@ -1,24 +1,25 @@
-
+import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
+
+import { AccessService } from './access.service';
 
 export interface TattooSession {
   session_id: string;
-  client_id: string;
   client_name: string;
   client_phone: string | null;
-  artist_id: string;
-  artist_name: string;
   tattoo_description: string | null;
   tattooed_at: string;
   follow_up_days: number;
-  active: boolean;
-  created_at: string;
+  day_number: number;
+  finished: boolean;
+  photo_count: number;
+  last_photo_at: string | null;
+  last_reviewed_at: string | null;
+  review_due: boolean;
 }
 
 export interface TattooSessionCreate {
-  artist_id: string;
   client_name: string;
   client_phone: string | null;
   tattoo_description: string | null;
@@ -26,103 +27,118 @@ export interface TattooSessionCreate {
   follow_up_days: number;
 }
 
-export interface TattooSessionCreated {
+export interface AccessLink {
   session_id: string;
-  client_id: string;
-  artist_id: string;
   client_name: string;
-  tattooed_at: string;
-  follow_up_days: number;
-  access_url: string;
-  access_expires_at: string;
-  status: string;
-}
-
-export interface SessionAccessLink {
-  session_id: string;
   access_url: string;
   access_expires_at: string;
 }
 
-export interface TattooFollowUpAccess {
-  session_id: string;
+export interface DailyLog {
+  day_number: number;
+  observation: string | null;
+  recorded_at: string;
+  photo_id: string | null;
+}
+
+export interface FollowUp {
   client_name: string;
   artist_name: string;
   tattoo_description: string | null;
   tattooed_at: string;
   follow_up_days: number;
-  access_expires_at: string;
+  day_number: number;
+  finished: boolean;
+  logs: DailyLog[];
 }
 
-@Injectable({
-  providedIn: 'root',
-})
+@Injectable({ providedIn: 'root' })
 export class TattooSessionService {
   private readonly http = inject(HttpClient);
+  private readonly access = inject(AccessService);
 
-  private readonly apiUrl = 'http://127.0.0.1:8000/api/tattoo-sessions';
+  private readonly panelUrl = '/api/tattoo-sessions';
+  private readonly clientUrl = '/api/follow-up';
 
-  getSessions(
-    artistId: string,
-    limit = 50,
-    offset = 0,
-  ): Observable<TattooSession[]> {
-    const params = new HttpParams()
-      .set('artist_id', artistId)
-      .set('limit', limit)
-      .set('offset', offset);
+  // Panel de Mari
 
-    return this.http.get<TattooSession[]>(this.apiUrl, { params });
+  getSessions(): Observable<TattooSession[]> {
+    return this.http.get<TattooSession[]>(this.panelUrl, this.mari());
   }
 
-  createSession(
-    payload: TattooSessionCreate,
-  ): Observable<TattooSessionCreated> {
-    return this.http.post<TattooSessionCreated>(this.apiUrl, payload);
+  createSession(payload: TattooSessionCreate): Observable<AccessLink> {
+    return this.http.post<AccessLink>(this.panelUrl, payload, this.mari());
   }
 
-  getSessionAccessLink(
-    sessionId: string,
-    artistId: string,
-  ): Observable<SessionAccessLink> {
-    const params = new HttpParams().set('artist_id', artistId);
-
-    return this.http.get<SessionAccessLink>(
-      `${this.apiUrl}/${sessionId}/access-link`,
-      { params },
-    );
+  getAccessLink(sessionId: string): Observable<AccessLink> {
+    return this.http.get<AccessLink>(`${this.panelUrl}/${sessionId}/access-link`, this.mari());
   }
 
-  regenerateSessionAccessLink(
-    sessionId: string,
-    artistId: string,
-  ): Observable<SessionAccessLink> {
-    const params = new HttpParams().set('artist_id', artistId);
-
-    return this.http.post<SessionAccessLink>(
-      `${this.apiUrl}/${sessionId}/access-link/regenerate`,
+  regenerateAccessLink(sessionId: string): Observable<AccessLink> {
+    return this.http.post<AccessLink>(
+      `${this.panelUrl}/${sessionId}/access-link/regenerate`,
       null,
-      { params },
+      this.mari(),
     );
   }
 
-  getClientFollowUp(
-    token: string,
-  ): Observable<TattooFollowUpAccess> {
-    return this.http.get<TattooFollowUpAccess>(
-      `${this.apiUrl}/access/${encodeURIComponent(token)}`,
-    );
+  getLogs(sessionId: string): Observable<DailyLog[]> {
+    return this.http.get<DailyLog[]>(`${this.panelUrl}/${sessionId}/logs`, this.mari());
   }
 
-  deleteSession(
-    sessionId: string,
-    artistId: string,
+  markReviewed(sessionId: string): Observable<void> {
+    return this.http.post<void>(`${this.panelUrl}/${sessionId}/review`, null, this.mari());
+  }
+
+  deleteSession(sessionId: string): Observable<void> {
+    return this.http.delete<void>(`${this.panelUrl}/${sessionId}`, this.mari());
+  }
+
+  sendTestNotification(): Observable<void> {
+    return this.http.post<void>(`${this.panelUrl}/test-notification`, null, this.mari());
+  }
+
+  // Página del cliente
+
+  getFollowUp(): Observable<FollowUp> {
+    return this.http.get<FollowUp>(this.clientUrl, this.client());
+  }
+
+  saveToday(photo: Blob, observation: string): Observable<FollowUp> {
+    const form = new FormData();
+    form.append('photo', photo, 'foto.jpg');
+    form.append('observation', observation);
+    return this.http.put<FollowUp>(`${this.clientUrl}/today`, form, this.client());
+  }
+
+  // Compartido
+
+  /** Con `sessionId` la pide Mari; sin él, el cliente dueño de la foto. */
+  getPhoto(photoId: string, sessionId?: string): Observable<Blob> {
+    const [url, options] = sessionId
+      ? [`${this.panelUrl}/${sessionId}/photos/${photoId}`, this.mari()]
+      : [`${this.clientUrl}/photos/${photoId}`, this.client()];
+    return this.http.get(url, { ...options, responseType: 'blob' });
+  }
+
+  getPushKey(): Observable<{ public_key: string }> {
+    return this.http.get<{ public_key: string }>('/api/push/public-key');
+  }
+
+  saveSubscription(
+    audience: 'mari' | 'client',
+    subscription: PushSubscriptionJSON,
   ): Observable<void> {
-    const params = new HttpParams().set('artist_id', artistId);
+    return audience === 'mari'
+      ? this.http.post<void>(`${this.panelUrl}/push-subscription`, subscription, this.mari())
+      : this.http.post<void>(`${this.clientUrl}/push-subscription`, subscription, this.client());
+  }
 
-    return this.http.delete<void>(
-      `${this.apiUrl}/${sessionId}`,
-      { params },
-    );
+  private mari(): { headers: HttpHeaders } {
+    return { headers: new HttpHeaders({ 'X-Panel-Key': this.access.get('mari') }) };
+  }
+
+  private client(): { headers: HttpHeaders } {
+    return { headers: new HttpHeaders({ 'X-Follow-Up-Token': this.access.get('client') }) };
   }
 }
