@@ -13,7 +13,7 @@ from app.security import find_client_link, panel_url
 
 logger = logging.getLogger("uvicorn.error")
 
-CHECK_EVERY_SECONDS = 10 * 60
+CHECK_EVERY_SECONDS = 30 * 60
 LAST_HOUR = 21  # No molestar de noche.
 REVIEW_NOTICES = 2  # A los 3 días y, si sigue pendiente, al siguiente.
 

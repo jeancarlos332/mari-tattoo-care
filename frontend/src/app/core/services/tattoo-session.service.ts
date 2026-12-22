@@ -2,6 +2,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
+import { apiUrl } from '../api-url';
 import { AccessService } from './access.service';
 
 export interface TattooSession {
@@ -57,8 +58,8 @@ export class TattooSessionService {
   private readonly http = inject(HttpClient);
   private readonly access = inject(AccessService);
 
-  private readonly panelUrl = '/api/tattoo-sessions';
-  private readonly clientUrl = '/api/follow-up';
+  private readonly panelUrl = `${apiUrl}/tattoo-sessions`;
+  private readonly clientUrl = `${apiUrl}/follow-up`;
 
   // Panel de Mari
 
@@ -122,7 +123,7 @@ export class TattooSessionService {
   }
 
   getPushKey(): Observable<{ public_key: string }> {
-    return this.http.get<{ public_key: string }>('/api/push/public-key');
+    return this.http.get<{ public_key: string }>(`${apiUrl}/push/public-key`);
   }
 
   saveSubscription(

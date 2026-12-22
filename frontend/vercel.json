@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm ci",
+  "buildCommand": ": \"${API_BASE_URL:?Falta la variable API_BASE_URL en Vercel}\" && npx ng build --define \"API_BASE_URL='$API_BASE_URL'\"",
+  "outputDirectory": "dist/frontend/browser",
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

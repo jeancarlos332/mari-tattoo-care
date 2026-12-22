@@ -46,8 +46,8 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        origin.strip()
-        for origin in settings.frontend_origins.split(",")
+        origin.strip().rstrip("/")
+        for origin in f"{settings.frontend_origins},{settings.frontend_base_url}".split(",")
         if origin.strip()
     ],
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
@@ -69,6 +69,13 @@ def database_error(request: Request, error: psycopg.Error) -> JSONResponse:
 
 @app.get("/health", tags=["General"])
 def health():
+    """Para el monitor que despierta al servidor. No consulta la base de datos:
+    así Neon puede dormir y no gasta su cuota."""
+    return {"status": "ok"}
+
+
+@app.get("/health/database", tags=["General"])
+def database_health():
     try:
         connected = check_database_connection()
     except psycopg.Error:

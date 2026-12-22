@@ -36,18 +36,36 @@ Si ya tenías un `.env`, conserva tu `DATABASE_URL` y tu `TOKEN_ENCRYPTION_KEY` 
 
 ## Publicar
 
-El backend también sirve la app web: basta **un solo servicio** con HTTPS.
+Cada cambio en `main` se publica solo. Configura las variables **antes** del primer despliegue.
 
-- Compilar: `cd frontend && npm ci && npm run build && cd ../backend && pip install -r requirements.txt`
-- Iniciar: `cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-- Variables: las de `backend/.env.example`, con `ENVIRONMENT=production` y
-  `FRONTEND_BASE_URL` con la dirección pública.
+**Neon:** crea una base de datos aparte, por ejemplo `mari`. No uses la misma base de InkQuote:
+las dos tienen una tabla llamada `artists`.
 
-El enlace de Mari es `https://TU-DOMINIO/mari?clave=MARI_PANEL_KEY`. Quien lo tenga ve el panel:
-no lo compartas. Si se filtra, cambia `MARI_PANEL_KEY`.
+**Render** (raíz `backend`)
 
-**El servidor debe estar despierto para enviar recordatorios.** Si tu plan lo duerme por
-inactividad, usa un monitor que visite `https://TU-DOMINIO/health` cada 10 minutos.
+- Compilar: `pip install -r requirements.txt`
+- Iniciar: `uvicorn app.main:app --host 0.0.0.0 --port $PORT` (un solo proceso)
+
+| Variable | Valor |
+|---|---|
+| `DATABASE_URL` | conexión de Neon a la base `mari` |
+| `FRONTEND_BASE_URL` | `https://TU-APP.vercel.app` |
+| `ENVIRONMENT` | `production` |
+| `TOKEN_ENCRYPTION_KEY` | de `python -m app.generate_keys` (conserva la actual si ya hay enlaces) |
+| `MARI_PANEL_KEY` | de `python -m app.generate_keys` |
+| `VAPID_PRIVATE_KEY` | de `python -m app.generate_keys` |
+| `VAPID_SUBJECT` | `mailto:tu-correo` |
+
+**Vercel** (raíz `frontend`): `API_BASE_URL=https://TU-API.onrender.com`. Sin ella no compila.
+Deja vacíos los comandos en el panel: los define `vercel.json`.
+
+El enlace de Mari es `https://TU-APP.vercel.app/mari?clave=MARI_PANEL_KEY`. Quien lo tenga ve el
+panel: no lo compartas. Si se filtra, cambia `MARI_PANEL_KEY`.
+
+**Recordatorios en el plan gratuito de Render:** el servidor se duerme sin visitas y dormido no
+envía nada. Programa en un servicio como cron-job.org una visita a
+`https://TU-API.onrender.com/health` cada hora, de 9 a. m. a 8 p. m. (hora de Colombia). Al
+despertar, el servidor envía los recordatorios pendientes.
 
 En **iPhone** las notificaciones exigen iOS 16.4 o superior e instalar la app («Agregar a
 inicio»); la propia app muestra los pasos.

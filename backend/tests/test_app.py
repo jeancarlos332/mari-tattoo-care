@@ -250,3 +250,19 @@ def test_installed_app_opens_private_link(api):
     assert data["start_url"] == "https://app.test/seguimiento?token=abc"
     data = api.get("/api/manifest", params={"clave": "xyz"}).json()
     assert data["start_url"] == "https://app.test/mari?clave=xyz"
+
+
+def test_published_app_can_call_the_api(api):
+    def allowed(origin):
+        response = api.options(
+            "/api/follow-up/today",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "PUT",
+                "Access-Control-Request-Headers": "x-follow-up-token",
+            },
+        )
+        return response.headers.get("access-control-allow-origin") == origin
+
+    assert allowed("https://app.test")
+    assert not allowed("https://otra.test")

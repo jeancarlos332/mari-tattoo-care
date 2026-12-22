@@ -11,15 +11,6 @@
   <meta name="robots" content="noindex">
   <link rel="icon" type="image/x-icon" href="favicon.ico">
   <link rel="apple-touch-icon" href="icons/icon-192x192.png">
-  <script>
-    // La app instalada debe abrir el enlace privado de esta persona.
-    (function () {
-      var link = document.createElement('link');
-      link.rel = 'manifest';
-      link.href = '/api/manifest' + location.search;
-      document.head.appendChild(link);
-    })();
-  </script>
 </head>
 <body>
   <app-root></app-root>
