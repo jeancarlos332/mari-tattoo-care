@@ -165,6 +165,8 @@ def test_client_reminder_once_a_day_with_link(api, pushes):
     assert send_due_reminders(at(22, days=1)) == 0
     assert send_due_reminders(at(10, days=1)) == 1
 
+    assert pushes[0]["headers"] == {"Urgency": "high"}
+    assert notice(pushes[0])["renotify"] is True
     url = notice(pushes[0])["data"]["onActionClick"]["default"]["url"]
     assert client_headers(url) == client
 

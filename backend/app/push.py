@@ -89,7 +89,13 @@ def send_push(session_id: UUID | None, title: str, body: str, url: str, tag: str
                 "title": title,
                 "body": body,
                 "icon": "/icons/icon-192x192.png",
+                "badge": "/icons/badge-96x96.png",
+                "lang": "es",
                 "tag": tag,
+                # Vibra, suena aunque reemplace a otra y no se cierra sola.
+                "renotify": True,
+                "vibrate": [200, 100, 200],
+                "requireInteraction": True,
                 "data": {
                     "onActionClick": {
                         "default": {"operation": "navigateLastFocusedOrOpen", "url": url}
@@ -111,6 +117,8 @@ def send_push(session_id: UUID | None, title: str, body: str, url: str, tag: str
                 vapid_private_key=settings.vapid_private_key,
                 vapid_claims={"sub": settings.vapid_subject},
                 ttl=12 * 60 * 60,
+                # Entrega inmediata, aunque el celular esté en reposo.
+                headers={"Urgency": "high"},
                 timeout=10,
             )
             delivered += 1

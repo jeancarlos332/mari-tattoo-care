@@ -1,0 +1,33 @@
+name: Mantener despierto el servidor
+
+# Render duerme el plan gratuito tras 15 minutos sin visitas, y dormido no envía
+# recordatorios. De 8 a. m. a 9 p. m. (Colombia): de noche no hay avisos, y así
+# alcanzan las 750 horas gratis al mes que comparten todos los servicios.
+on:
+  schedule:
+    - cron: "3-59/10 13-23 * * *"
+    - cron: "3-59/10 0-1 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-awake
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # Settings > Secrets and variables > Actions > Variables
+      BACKEND_URL: ${{ vars.BACKEND_URL }}
+    steps:
+      - name: Visitar el servidor
+        run: |
+          if [ -z "$BACKEND_URL" ]; then
+            echo "::warning::Falta la variable BACKEND_URL (https://TU-API.onrender.com)"
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 100 \
+            --retry 2 --retry-delay 5 --retry-all-errors "${BACKEND_URL%/}/health"

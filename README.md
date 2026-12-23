@@ -62,10 +62,11 @@ Deja vacíos los comandos en el panel: los define `vercel.json`.
 El enlace de Mari es `https://TU-APP.vercel.app/mari?clave=MARI_PANEL_KEY`. Quien lo tenga ve el
 panel: no lo compartas. Si se filtra, cambia `MARI_PANEL_KEY`.
 
-**Recordatorios en el plan gratuito de Render:** el servidor se duerme sin visitas y dormido no
-envía nada. Programa en un servicio como cron-job.org una visita a
-`https://TU-API.onrender.com/health` cada hora, de 9 a. m. a 8 p. m. (hora de Colombia). Al
-despertar, el servidor envía los recordatorios pendientes.
+**Servidor despierto:** el plan gratuito de Render se duerme sin visitas y dormido no envía
+recordatorios. `.github/workflows/keep-awake.yml` lo visita cada 10 minutos, de 8 a. m. a 9 p. m.
+Solo necesita la variable `BACKEND_URL=https://TU-API.onrender.com` en GitHub (Settings > Secrets
+and variables > Actions > **Variables**). GitHub pausa esta tarea si el repositorio pasa 60 días
+sin cambios: te avisa por correo y se reactiva desde la pestaña Actions.
 
 En **iPhone** las notificaciones exigen iOS 16.4 o superior e instalar la app («Agregar a
 inicio»); la propia app muestra los pasos.
