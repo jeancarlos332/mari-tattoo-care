@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 
 from app.calendar import day_number, local_now
 from app.database import database_connection
-from app.logs import list_logs, photo_response, save_log
+from app.logs import list_logs, list_messages, photo_response, save_log
 from app.push import save_subscription
 from app.schemas import FollowUp, PushSubscription
 from app.security import require_client
@@ -31,12 +31,14 @@ def build_follow_up(session: dict) -> FollowUp:
     day = day_number(session["tattooed_at"], local_now().date())
     with database_connection() as connection:
         logs = list_logs(connection, session["session_id"])
+        messages = list_messages(connection, session["session_id"])
 
     return FollowUp(
         **{key: value for key, value in session.items() if key in FollowUp.model_fields},
         day_number=day,
         finished=day > session["follow_up_days"],
         logs=logs,
+        messages=messages,
     )
 
 

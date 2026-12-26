@@ -42,6 +42,12 @@ export interface DailyLog {
   photo_id: string | null;
 }
 
+export interface Message {
+  id: string;
+  body: string;
+  created_at: string;
+}
+
 export interface FollowUp {
   client_name: string;
   artist_name: string;
@@ -51,6 +57,7 @@ export interface FollowUp {
   day_number: number;
   finished: boolean;
   logs: DailyLog[];
+  messages: Message[];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -87,8 +94,20 @@ export class TattooSessionService {
     return this.http.get<DailyLog[]>(`${this.panelUrl}/${sessionId}/logs`, this.mari());
   }
 
-  markReviewed(sessionId: string): Observable<void> {
-    return this.http.post<void>(`${this.panelUrl}/${sessionId}/review`, null, this.mari());
+  getMessages(sessionId: string): Observable<Message[]> {
+    return this.http.get<Message[]>(`${this.panelUrl}/${sessionId}/messages`, this.mari());
+  }
+
+  /** `client_notified` es null si la revisión no lleva mensaje. */
+  markReviewed(
+    sessionId: string,
+    message: string,
+  ): Observable<{ client_notified: boolean | null }> {
+    return this.http.post<{ client_notified: boolean | null }>(
+      `${this.panelUrl}/${sessionId}/review`,
+      { message },
+      this.mari(),
+    );
   }
 
   deleteSession(sessionId: string): Observable<void> {

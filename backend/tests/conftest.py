@@ -38,7 +38,8 @@ def api():
         connection.execute(
             """
             TRUNCATE clients, tattoo_sessions, daily_logs, photos,
-                     access_tokens, push_subscriptions, sent_reminders
+                     access_tokens, push_subscriptions, sent_reminders,
+                     mari_messages
             """
         )
     # Sin `with`: no arranca el programador de recordatorios.

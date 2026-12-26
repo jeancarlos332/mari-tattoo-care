@@ -812,6 +812,44 @@ h1 {
   white-space: pre-line;
 }
 
+.sent-messages {
+  margin-top: 26px;
+}
+
+.sent-messages h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.sent-messages small {
+  display: block;
+  color: #756b73;
+}
+
+.review-message {
+  display: grid;
+  gap: 8px;
+  margin-top: 26px;
+  color: #554852;
+  font-size: 0.92rem;
+}
+
+/* El borde de foco ya lo muestra el campo. */
+.review-message:focus-within {
+  outline: none !important;
+}
+
+.review-message textarea {
+  width: 100%;
+  border: 1px solid #decbd3;
+  border-radius: 11px;
+  padding: 12px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
 .logs-actions {
   position: sticky;
   bottom: -26px;

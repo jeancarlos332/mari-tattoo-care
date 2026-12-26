@@ -4,6 +4,7 @@ Seguimiento de la cicatrización de tatuajes, sin cuentas ni contraseñas.
 
 - **Mari** abre su panel con un enlace privado, registra cada tatuaje y entrega un QR al cliente.
 - **El cliente** abre su enlace, sube una foto al día y cuenta cómo se siente.
+- **Mensajes:** al revisar, Mari puede escribirle al cliente, que recibe una notificación.
 - **Recordatorios:** el cliente recibe uno al día si aún no subió la foto. Mari recibe el aviso
   de revisar a cada cliente a los 3 días y, si sigue pendiente, al día siguiente.
 

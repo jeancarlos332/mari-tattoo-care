@@ -200,6 +200,32 @@
       </article>
     }
 
+    @if (messages().length) {
+      <section class="sent-messages">
+        <h3>Mensajes que enviaste</h3>
+        @for (message of messages(); track message.id) {
+          <p class="log-note">
+            <small>{{ formatDate(message.created_at) }}</small> {{ message.body }}
+          </p>
+        }
+      </section>
+    }
+
+    @if (!session.finished && !loadingLogs()) {
+      <label class="review-message">
+        <strong>Mensaje para {{ session.client_name }} (opcional)</strong>
+        <textarea
+          name="reviewMessage"
+          rows="3"
+          maxlength="1000"
+          placeholder="Ej.: Va muy bien. Sigue aplicando la crema dos veces al día."
+          [disabled]="reviewing()"
+          [ngModel]="reviewMessage()"
+          (ngModelChange)="reviewMessage.set($event)"
+        ></textarea>
+      </label>
+    }
+
     <p *ngIf="logsError()" class="error-message" role="alert">{{ logsError() }}</p>
 
     <footer class="modal-actions logs-actions">
@@ -211,7 +237,13 @@
           [disabled]="reviewing() || loadingLogs()"
           (click)="markReviewed(session)"
         >
-          {{ reviewing() ? 'Guardando...' : 'Marcar como revisado' }}
+          {{
+            reviewing()
+              ? 'Guardando...'
+              : reviewMessage().trim()
+                ? 'Enviar y marcar revisado'
+                : 'Marcar como revisado'
+          }}
         </button>
       }
     </footer>

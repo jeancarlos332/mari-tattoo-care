@@ -45,6 +45,23 @@ class DailyLog(BaseModel):
     photo_id: UUID | None
 
 
+class Message(BaseModel):
+    id: UUID
+    body: str
+    created_at: datetime
+
+
+class ReviewCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    message: str = Field(default="", max_length=1000)
+
+
+class ReviewResult(BaseModel):
+    # None: la revisión no llevaba mensaje.
+    client_notified: bool | None
+
+
 class FollowUp(BaseModel):
     client_name: str
     artist_name: str
@@ -54,6 +71,7 @@ class FollowUp(BaseModel):
     day_number: int
     finished: bool
     logs: list[DailyLog]
+    messages: list[Message]
 
 
 class PushKeys(BaseModel):

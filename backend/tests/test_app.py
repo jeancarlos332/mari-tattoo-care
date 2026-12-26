@@ -348,3 +348,32 @@ def test_keeps_awake_only_by_day_on_render(monkeypatch):
     monkeypatch.setattr(keep_awake, "local_now", lambda: at(23))
     assert not keep_awake.visit_self()
     assert visited == ["https://api.test/health"]
+
+
+def test_review_message_reaches_client(api, pushes):
+    session_id, client = create(api)
+    review = f"/api/tattoo-sessions/{session_id}/review"
+
+    def send(text):
+        response = api.post(review, headers=MARI, json={"message": text})
+        assert response.status_code == 200, response.text
+        return response.json()["client_notified"]
+
+    assert send("   ") is None
+    assert send("Va muy bien") is False
+    subscribe_client(api, client)
+    assert send("x" * 1000) is True
+    assert len(notice(pushes[0])["body"]) == 200
+    url = notice(pushes[0])["data"]["onActionClick"]["default"]["url"]
+    assert client_headers(url) == client
+
+    messages = api.get("/api/follow-up", headers=client).json()["messages"]
+    assert [message["body"] for message in messages] == ["x" * 1000, "Va muy bien"]
+    sent = api.get(f"/api/tattoo-sessions/{session_id}/messages", headers=MARI)
+    assert sent.json() == messages
+
+    _, other = create(api)
+    assert api.get("/api/follow-up", headers=other).json()["messages"] == []
+    assert api.post(review, headers=client, json={"message": "a"}).status_code == 401
+    too_long = {"message": "x" * 1001}
+    assert api.post(review, headers=MARI, json=too_long).status_code == 422

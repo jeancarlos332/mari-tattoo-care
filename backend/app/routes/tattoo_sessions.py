@@ -8,12 +8,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.calendar import day_number, local_date, local_now, review_is_due
 from app.config import settings
 from app.database import database_connection
-from app.logs import delete_session_data, list_logs, photo_response
+from app.logs import delete_session_data, list_logs, list_messages, photo_response
 from app.push import save_subscription, send_push
 from app.schemas import (
     AccessLink,
     DailyLog,
+    Message,
     PushSubscription,
+    ReviewCreate,
+    ReviewResult,
     TattooSessionCreate,
     TattooSessionItem,
 )
@@ -209,14 +212,45 @@ def get_session_photo(session_id: UUID, photo_id: UUID):
         return photo_response(connection, session_id, photo_id)
 
 
-@router.post("/{session_id}/review", status_code=status.HTTP_204_NO_CONTENT)
-def mark_reviewed(session_id: UUID) -> None:
+@router.get("/{session_id}/messages", response_model=list[Message])
+def get_session_messages(session_id: UUID):
+    with database_connection() as connection:
+        lock_session(connection, session_id)
+        return list_messages(connection, session_id)
+
+
+@router.post("/{session_id}/review", response_model=ReviewResult)
+def mark_reviewed(session_id: UUID, payload: ReviewCreate | None = None):
+    """Marca la revisión y, si lleva mensaje, lo guarda y avisa al cliente."""
+    text = payload.message if payload else ""
+
     with database_connection() as connection:
         lock_session(connection, session_id)
         connection.execute(
             "UPDATE tattoo_sessions SET last_reviewed_at = NOW() WHERE id = %s",
             (session_id,),
         )
+        if not text:
+            return ReviewResult(client_notified=None)
+
+        message = connection.execute(
+            """
+            INSERT INTO mari_messages (session_id, body) VALUES (%s, %s)
+            RETURNING id
+            """,
+            (session_id, text),
+        ).fetchone()
+        link = find_client_link(connection, session_id)
+
+    # Ya está guardado: si el aviso no llega, el cliente lo verá al entrar.
+    delivered = link is not None and send_push(
+        session_id,
+        "Mari revisó tu tatuaje",
+        text if len(text) <= 200 else f"{text[:199]}…",
+        link[0],
+        tag=f"mensaje-{message['id']}",
+    )
+    return ReviewResult(client_notified=bool(delivered))
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)

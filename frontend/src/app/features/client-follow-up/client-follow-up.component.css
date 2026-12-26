@@ -233,6 +233,15 @@ textarea {
   margin: 0 0 16px;
 }
 
+.mari-messages {
+  margin-bottom: 18px;
+}
+
+.mari-messages small {
+  display: block;
+  color: #756b73;
+}
+
 .log + .log {
   margin-top: 26px;
 }

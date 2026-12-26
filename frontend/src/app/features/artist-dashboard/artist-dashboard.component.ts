@@ -4,12 +4,14 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import QRCode from 'qrcode';
+import { forkJoin } from 'rxjs';
 
 import { formatDate } from '../../core/format-date';
 import { AccessService } from '../../core/services/access.service';
 import {
   AccessLink,
   DailyLog,
+  Message,
   TattooSession,
   TattooSessionService,
 } from '../../core/services/tattoo-session.service';
@@ -58,6 +60,8 @@ export class ArtistDashboardComponent implements OnInit {
   // Evolución
   readonly openedSession = signal<TattooSession | null>(null);
   readonly logs = signal<DailyLog[]>([]);
+  readonly messages = signal<Message[]>([]);
+  readonly reviewMessage = signal('');
   readonly loadingLogs = signal(false);
   readonly reviewing = signal(false);
   readonly logsError = signal('');
@@ -179,13 +183,19 @@ export class ArtistDashboardComponent implements OnInit {
   openLogs(session: TattooSession): void {
     this.openedSession.set(session);
     this.logs.set([]);
+    this.messages.set([]);
+    this.reviewMessage.set('');
     this.logsError.set('');
     this.loadingLogs.set(true);
 
-    this.api.getLogs(session.session_id).subscribe({
-      next: (logs) => {
+    forkJoin({
+      logs: this.api.getLogs(session.session_id),
+      messages: this.api.getMessages(session.session_id),
+    }).subscribe({
+      next: ({ logs, messages }) => {
         if (this.openedSession() === session) {
           this.logs.set(logs);
+          this.messages.set(messages);
           this.loadingLogs.set(false);
         }
       },
@@ -199,7 +209,9 @@ export class ArtistDashboardComponent implements OnInit {
   }
 
   closeLogs(): void {
-    this.openedSession.set(null);
+    if (!this.reviewing()) {
+      this.openedSession.set(null);
+    }
   }
 
   markReviewed(session: TattooSession): void {
@@ -210,11 +222,17 @@ export class ArtistDashboardComponent implements OnInit {
     this.reviewing.set(true);
     this.logsError.set('');
 
-    this.api.markReviewed(session.session_id).subscribe({
-      next: () => {
+    this.api.markReviewed(session.session_id, this.reviewMessage().trim()).subscribe({
+      next: ({ client_notified }) => {
         this.reviewing.set(false);
         this.closeLogs();
-        this.successMessage.set(`Revisaste el tatuaje de ${session.client_name}.`);
+        this.successMessage.set(
+          client_notified === null
+            ? `Revisaste el tatuaje de ${session.client_name}.`
+            : client_notified
+              ? `Tu mensaje llegó como notificación a ${session.client_name}.`
+              : `Tu mensaje quedó guardado, pero ${session.client_name} no tiene notificaciones activas. Lo verá al abrir la app.`,
+        );
         this.loadSessions();
       },
       error: () => {

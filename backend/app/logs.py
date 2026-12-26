@@ -19,6 +19,18 @@ def list_logs(connection: psycopg.Connection, session_id: UUID) -> list[dict]:
     ).fetchall()
 
 
+def list_messages(connection: psycopg.Connection, session_id: UUID) -> list[dict]:
+    """Mensajes de Mari para el cliente, del más nuevo al más antiguo."""
+    return connection.execute(
+        """
+        SELECT id, body, created_at FROM mari_messages
+        WHERE session_id = %s
+        ORDER BY created_at DESC
+        """,
+        (session_id,),
+    ).fetchall()
+
+
 def photo_response(
     connection: psycopg.Connection, session_id: UUID, photo_id: UUID
 ) -> Response:

@@ -28,6 +28,17 @@
       </p>
     </div>
 
+    @if (data.messages.length) {
+      <div class="photo-card mari-messages">
+        <h2>Mensajes de {{ data.artist_name }}</h2>
+        @for (message of data.messages; track message.id) {
+          <p class="log-note">
+            <small>{{ formatDate(message.created_at) }}</small> {{ message.body }}
+          </p>
+        }
+      </div>
+    }
+
     @if (!data.finished) {
       <app-install-card />
       <app-reminders-card audience="client" />
