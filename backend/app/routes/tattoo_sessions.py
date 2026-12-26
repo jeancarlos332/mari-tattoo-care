@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.calendar import day_number, local_date, local_now, review_is_due
 from app.config import settings
 from app.database import database_connection
-from app.logs import list_logs, photo_response
+from app.logs import delete_session_data, list_logs, photo_response
 from app.push import save_subscription, send_push
 from app.schemas import (
     AccessLink,
@@ -223,8 +223,7 @@ def mark_reviewed(session_id: UUID) -> None:
 def delete_tattoo_session(session_id: UUID) -> None:
     with database_connection() as connection:
         session = lock_session(connection, session_id)
-        # Las fotos, registros y enlaces se borran en cascada.
-        connection.execute("DELETE FROM tattoo_sessions WHERE id = %s", (session_id,))
+        delete_session_data(connection, session_id)
         connection.execute(
             """
             DELETE FROM clients c

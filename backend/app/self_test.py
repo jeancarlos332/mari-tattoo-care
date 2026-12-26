@@ -6,7 +6,7 @@ import psycopg
 
 from app.config import settings
 from app.database import database_connection
-from app.logs import list_logs, save_log
+from app.logs import delete_session_data, list_logs, save_log
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -33,6 +33,7 @@ def run_self_test() -> str:
                     connection, session["id"], 1, "prueba", "image/jpeg", b"0" * 400_000
                 )
             list_logs(connection, session["id"])
+            delete_session_data(connection, session["id"])
             connection.rollback()
         result = "ok"
     except psycopg.Error as error:

@@ -98,6 +98,11 @@ SCHEMA_STATEMENTS = [
     "ALTER TABLE access_tokens ADD COLUMN IF NOT EXISTS token_encrypted TEXT",
     "ALTER TABLE photos ADD COLUMN IF NOT EXISTS data BYTEA",
     "ALTER TABLE tattoo_sessions ADD COLUMN IF NOT EXISTS last_reviewed_at TIMESTAMPTZ",
+    # Hay bases antiguas cuya tabla se creó sin esta regla.
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS daily_logs_session_day_idx
+    ON daily_logs (session_id, day_number)
+    """,
     "CREATE INDEX IF NOT EXISTS photos_daily_log_idx ON photos (daily_log_id)",
     "CREATE INDEX IF NOT EXISTS access_tokens_session_idx ON access_tokens (session_id)",
 ]

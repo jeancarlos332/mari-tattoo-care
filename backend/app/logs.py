@@ -77,3 +77,21 @@ def save_log(
         """,
         (photo_id, log["id"], f"db:{photo_id}", content_type, len(data), data),
     )
+
+
+def delete_session_data(connection: psycopg.Connection, session_id: UUID) -> None:
+    """Borra el seguimiento completo.
+
+    No depende del borrado en cascada: hay bases antiguas que no lo tienen.
+    """
+    connection.execute(
+        """
+        DELETE FROM photos WHERE daily_log_id IN (
+            SELECT id FROM daily_logs WHERE session_id = %s
+        )
+        """,
+        (session_id,),
+    )
+    connection.execute("DELETE FROM daily_logs WHERE session_id = %s", (session_id,))
+    connection.execute("DELETE FROM access_tokens WHERE session_id = %s", (session_id,))
+    connection.execute("DELETE FROM tattoo_sessions WHERE id = %s", (session_id,))

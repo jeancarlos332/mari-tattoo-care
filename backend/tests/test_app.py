@@ -8,7 +8,7 @@ from pywebpush import WebPushException
 from app import push
 from app.calendar import local_now
 from app.config import PUBLISHED_APP_URL, Settings, settings
-from app.database import database_connection
+from app.database import database_connection, initialize_database
 from app.reminders import send_due_reminders
 from app.self_test import run_self_test
 from tests.conftest import MARI
@@ -300,3 +300,33 @@ def test_self_test_reports_problems_and_leaves_no_data(api):
     finally:
         with database_connection() as connection:
             connection.execute("ALTER TABLE photos RENAME COLUMN data_x TO data")
+
+
+def test_repairs_old_tables_without_rules(api):
+    with database_connection() as connection:
+        for table, rule in (
+            ("daily_logs", "daily_logs_session_id_day_number_key"),
+            ("daily_logs", "daily_logs_session_id_fkey"),
+            ("photos", "photos_daily_log_id_fkey"),
+            ("access_tokens", "access_tokens_session_id_fkey"),
+        ):
+            connection.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {rule}")
+        connection.execute("DROP INDEX daily_logs_session_day_idx")
+        connection.execute(
+            """
+            ALTER TABLE daily_logs ADD CONSTRAINT daily_logs_session_id_fkey
+            FOREIGN KEY (session_id) REFERENCES tattoo_sessions(id)
+            """
+        )
+    assert run_self_test().startswith("42P10")
+
+    initialize_database()
+    assert run_self_test() == "ok"
+    session_id, client = create(api)
+    assert upload(api, client).status_code == 200
+    assert upload(api, client).status_code == 200
+    url = f"/api/tattoo-sessions/{session_id}"
+    assert api.delete(url, headers=MARI).status_code == 204
+    with database_connection() as connection:
+        for table in ("daily_logs", "photos", "access_tokens"):
+            assert not connection.execute(f"SELECT 1 FROM {table}").fetchall()
