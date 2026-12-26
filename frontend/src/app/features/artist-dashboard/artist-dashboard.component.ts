@@ -13,13 +13,14 @@ import {
   TattooSession,
   TattooSessionService,
 } from '../../core/services/tattoo-session.service';
+import { InstallCardComponent } from '../../shared/install-card.component';
 import { PrivatePhotoComponent } from '../../shared/private-photo.component';
 import { RemindersCardComponent } from '../../shared/reminders-card.component';
 
 @Component({
   selector: 'app-artist-dashboard',
   standalone: true,
-  imports: [CommonModule, FormsModule, PrivatePhotoComponent, RemindersCardComponent],
+  imports: [CommonModule, FormsModule, InstallCardComponent, PrivatePhotoComponent, RemindersCardComponent],
   templateUrl: './artist-dashboard.component.html',
   styleUrl: './artist-dashboard.component.css',
 })

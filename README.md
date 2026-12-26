@@ -36,40 +36,57 @@ Si ya tenías un `.env`, conserva tu `DATABASE_URL` y tu `TOKEN_ENCRYPTION_KEY` 
 
 ## Publicar
 
-Cada cambio en `main` se publica solo. Configura las variables **antes** del primer despliegue.
+Neon (base de datos) → Render (backend) → Vercel (app) → GitHub (despertador). Después, cada
+cambio en `main` se publica solo.
 
-**Neon:** crea una base de datos aparte, por ejemplo `mari`. No uses la misma base de InkQuote:
-las dos tienen una tabla llamada `artists`.
+### 1. Claves
 
-**Render** (raíz `backend`)
+En `backend`, con el entorno de Python activado: `python -m app.generate_keys`. Guarda las tres en
+un lugar seguro. Si ya creaste enlaces con esta base, conserva tu `TOKEN_ENCRYPTION_KEY` anterior.
 
-- Compilar: `pip install -r requirements.txt`
-- Iniciar: `uvicorn app.main:app --host 0.0.0.0 --port $PORT` (un solo proceso)
+### 2. Neon
+
+Copia la conexión (**Connect**) de la base de Mari. No uses la de InkQuote: las dos tienen una
+tabla `artists`. Las tablas se crean solas.
+
+### 3. Render
+
+**New > Blueprint**, elige este repositorio y completa lo que pide `render.yaml`:
 
 | Variable | Valor |
 |---|---|
-| `DATABASE_URL` | conexión de Neon a la base `mari` |
-| `FRONTEND_BASE_URL` | `https://TU-APP.vercel.app` |
-| `ENVIRONMENT` | `production` |
-| `TOKEN_ENCRYPTION_KEY` | de `python -m app.generate_keys` (conserva la actual si ya hay enlaces) |
-| `MARI_PANEL_KEY` | de `python -m app.generate_keys` |
-| `VAPID_PRIVATE_KEY` | de `python -m app.generate_keys` |
+| `DATABASE_URL` | conexión de Neon |
+| `FRONTEND_BASE_URL` | `https://mari-tattoo-care.vercel.app` (se corrige en el paso 4) |
+| `TOKEN_ENCRYPTION_KEY`, `MARI_PANEL_KEY`, `VAPID_PRIVATE_KEY` | las del paso 1 |
 | `VAPID_SUBJECT` | `mailto:tu-correo` |
 
-**Vercel** (raíz `frontend`): `API_BASE_URL=https://TU-API.onrender.com`. Sin ella no compila.
-Deja vacíos los comandos en el panel: los define `vercel.json`.
+Copia la dirección que asigna Render y comprueba que `/health/database` responda `connected`.
+
+### 4. Vercel
+
+**Add New > Project**, elige este repositorio y, antes de desplegar:
+
+- Nombre: `mari-tattoo-care`
+- Root Directory: `frontend`. No cambies los comandos: los define `vercel.json`.
+- Variable `API_BASE_URL`: la dirección de Render. Sin ella no compila.
+
+Si Vercel asigna otra dirección, corrige `FRONTEND_BASE_URL` en Render.
+
+### 5. GitHub
+
+El plan gratuito de Render se duerme sin visitas y dormido no envía recordatorios. La tarea
+`keep-awake.yml` lo visita cada 10 minutos, de 8 a. m. a 9 p. m. En Settings > Secrets and
+variables > Actions > **Variables**, crea `BACKEND_URL` con la dirección de Render. GitHub la
+pausa si el repositorio pasa 60 días sin cambios; se reactiva desde la pestaña Actions.
+
+### 6. En el celular
 
 El enlace de Mari es `https://TU-APP.vercel.app/mari?clave=MARI_PANEL_KEY`. Quien lo tenga ve el
 panel: no lo compartas. Si se filtra, cambia `MARI_PANEL_KEY`.
 
-**Servidor despierto:** el plan gratuito de Render se duerme sin visitas y dormido no envía
-recordatorios. `.github/workflows/keep-awake.yml` lo visita cada 10 minutos, de 8 a. m. a 9 p. m.
-Solo necesita la variable `BACKEND_URL=https://TU-API.onrender.com` en GitHub (Settings > Secrets
-and variables > Actions > **Variables**). GitHub pausa esta tarea si el repositorio pasa 60 días
-sin cambios: te avisa por correo y se reactiva desde la pestaña Actions.
-
-En **iPhone** las notificaciones exigen iOS 16.4 o superior e instalar la app («Agregar a
-inicio»); la propia app muestra los pasos.
+- **Android (Chrome):** toca «Instalar» y activa las notificaciones.
+- **iPhone (Safari, iOS 16.4 o superior):** Compartir > «Agregar a inicio», abre la app desde el
+  ícono y activa las notificaciones.
 
 ## Pruebas
 

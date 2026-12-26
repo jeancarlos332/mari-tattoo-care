@@ -7,13 +7,14 @@ import { formatDate } from '../../core/format-date';
 import { AccessService } from '../../core/services/access.service';
 import { FollowUp, TattooSessionService } from '../../core/services/tattoo-session.service';
 import { shrinkPhoto } from '../../core/shrink-photo';
+import { InstallCardComponent } from '../../shared/install-card.component';
 import { PrivatePhotoComponent } from '../../shared/private-photo.component';
 import { RemindersCardComponent } from '../../shared/reminders-card.component';
 
 @Component({
   selector: 'app-client-follow-up',
   standalone: true,
-  imports: [FormsModule, RouterLink, PrivatePhotoComponent, RemindersCardComponent],
+  imports: [FormsModule, RouterLink, InstallCardComponent, PrivatePhotoComponent, RemindersCardComponent],
   templateUrl: './client-follow-up.component.html',
   styleUrl: './client-follow-up.component.css',
 })

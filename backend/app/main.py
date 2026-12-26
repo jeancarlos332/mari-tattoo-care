@@ -113,6 +113,7 @@ def manifest(token: str = "", clave: str = ""):
             "short_name": "Panel Mari" if clave else "Tattoo Care",
             "lang": "es",
             "display": "standalone",
+            "orientation": "portrait",
             "start_url": f"{base_url}{path}",
             "scope": f"{base_url}/",
             "background_color": "#faf8f5",
