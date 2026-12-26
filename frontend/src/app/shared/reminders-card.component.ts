@@ -1,4 +1,5 @@
-import { Component, OnInit, inject, input, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { Component, ElementRef, OnInit, inject, input, signal, viewChild } from '@angular/core';
 import { SwPush } from '@angular/service-worker';
 import { firstValueFrom } from 'rxjs';
 
@@ -7,9 +8,13 @@ import { TattooSessionService } from '../core/services/tattoo-session.service';
 
 type State = 'checking' | 'off' | 'on' | 'blocked' | 'install' | 'unsupported';
 
-/** Activa las notificaciones en este dispositivo. */
+/**
+ * Activa las notificaciones en este dispositivo. Si faltan, lo pregunta al abrir:
+ * el celular exige que la persona toque un botón antes de pedirle permiso.
+ */
 @Component({
   selector: 'app-reminders-card',
+  imports: [NgTemplateOutlet],
   template: `
     @switch (state()) {
       @case ('on') {
@@ -42,12 +47,7 @@ type State = 'checking' | 'off' | 'on' | 'blocked' | 'install' | 'unsupported';
               </button>
             }
             @case ('install') {
-              <p>En iPhone primero debes instalar la app:</p>
-              <ol>
-                <li>Abre este enlace en Safari y toca el botón Compartir.</li>
-                <li>Elige «Agregar a inicio».</li>
-                <li>Abre la app desde el ícono nuevo y activa las notificaciones.</li>
-              </ol>
+              <ng-container [ngTemplateOutlet]="installSteps" />
             }
             @case ('blocked') {
               <p>
@@ -68,6 +68,44 @@ type State = 'checking' | 'off' | 'on' | 'blocked' | 'install' | 'unsupported';
     @if (message()) {
       <p class="message" role="status">{{ message() }}</p>
     }
+
+    <ng-template #installSteps>
+      <p>En iPhone primero debes instalar la app:</p>
+      <ol>
+        <li>Abre este enlace en Safari y toca el botón Compartir.</li>
+        <li>Elige «Agregar a inicio».</li>
+        <li>Abre la app desde el ícono nuevo y activa las notificaciones.</li>
+      </ol>
+    </ng-template>
+
+    <dialog #dialog aria-labelledby="ask-title">
+      <span class="bell" aria-hidden="true">🔔</span>
+      <h2 id="ask-title">
+        {{ audience() === 'mari' ? 'Activa tus avisos' : 'Activa tus recordatorios' }}
+      </h2>
+      @if (state() === 'install') {
+        <ng-container [ngTemplateOutlet]="installSteps" />
+        <button class="activate" type="button" (click)="dialog.close()">Entendido</button>
+      } @else {
+        <p>
+          {{
+            audience() === 'mari'
+              ? 'Te avisaremos cuando un cliente te necesite o debas revisarlo.'
+              : 'Te avisaremos cuando debas subir tu foto y cuando Mari te escriba.'
+          }}
+          Toca «Permitir» cuando tu celular lo pregunte.
+        </p>
+        @if (message()) {
+          <p class="problem" role="alert">{{ message() }}</p>
+        }
+        <button class="activate" type="button" autofocus [disabled]="busy()" (click)="activate()">
+          {{ busy() ? 'Activando...' : 'Activar' }}
+        </button>
+        <button class="link" type="button" [disabled]="busy()" (click)="dialog.close()">
+          Ahora no
+        </button>
+      }
+    </dialog>
   `,
   styles: `
     :host {
@@ -107,6 +145,42 @@ type State = 'checking' | 'off' | 'on' | 'blocked' | 'install' | 'unsupported';
     .activate:disabled {
       opacity: 0.55;
     }
+    dialog {
+      width: min(calc(100% - 40px), 380px);
+      border: 0;
+      border-radius: 22px;
+      outline: none;
+      padding: 28px 24px 20px;
+      color: #292421;
+      font-size: 1rem;
+      text-align: center;
+      box-shadow: 0 24px 60px rgb(41 36 33 / 28%);
+    }
+    dialog::backdrop {
+      background: rgb(41 36 33 / 55%);
+    }
+    dialog h2 {
+      margin: 8px 0 0;
+      font-size: 1.35rem;
+      letter-spacing: normal;
+    }
+    dialog ol {
+      text-align: left;
+    }
+    dialog .activate {
+      width: 100%;
+      min-height: 50px;
+      margin: 20px 0 6px;
+    }
+    dialog .link {
+      min-height: 44px;
+    }
+    .bell {
+      font-size: 2.2rem;
+    }
+    .problem {
+      color: #9b2f2e;
+    }
     .link {
       border: 0;
       padding: 4px;
@@ -120,6 +194,8 @@ type State = 'checking' | 'off' | 'on' | 'blocked' | 'install' | 'unsupported';
 export class RemindersCardComponent implements OnInit {
   private readonly push = inject(SwPush);
   private readonly api = inject(TattooSessionService);
+
+  private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
 
   readonly audience = input.required<'mari' | 'client'>();
   readonly state = signal<State>('checking');
@@ -146,6 +222,16 @@ export class RemindersCardComponent implements OnInit {
     } else {
       this.state.set('off');
     }
+
+    if (this.state() === 'off' || this.state() === 'install') {
+      this.ask();
+    }
+  }
+
+  private ask(): void {
+    if (!this.dialog().nativeElement.open) {
+      this.dialog().nativeElement.showModal();
+    }
   }
 
   async activate(): Promise<void> {
@@ -155,10 +241,14 @@ export class RemindersCardComponent implements OnInit {
     try {
       await this.subscribe();
       this.state.set('on');
+      this.dialog().nativeElement.close();
     } catch (error) {
       console.error('No se pudieron activar las notificaciones:', error);
       if (Notification.permission === 'denied') {
         this.state.set('blocked');
+        this.dialog().nativeElement.close();
+      } else if (Notification.permission === 'default') {
+        this.message.set('Falta tu permiso: toca «Activar» y luego «Permitir».');
       } else {
         this.message.set('No se pudieron activar. Revisa tu conexión e inténtalo de nuevo.');
       }
