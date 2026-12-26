@@ -5,6 +5,7 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.alerts import notify_pending_alerts
 from app.calendar import day_number, local_date, local_now, photos_deleted_on, review_is_due
 from app.config import settings
 from app.database import database_connection
@@ -156,6 +157,7 @@ def list_tattoo_sessions(
 @router.post("/push-subscription", status_code=status.HTTP_204_NO_CONTENT)
 def subscribe_mari(payload: PushSubscription) -> None:
     save_subscription(None, payload.endpoint, payload.keys.p256dh, payload.keys.auth)
+    notify_pending_alerts()
 
 
 @router.post("/test-notification", status_code=status.HTTP_204_NO_CONTENT)

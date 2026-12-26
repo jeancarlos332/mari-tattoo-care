@@ -3,6 +3,7 @@
 import base64
 import json
 import logging
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -38,6 +39,9 @@ def _public_key() -> str:
 
 
 PUBLIC_KEY = _public_key()
+
+# Último envío, para diagnosticar desde /health/database. Sin datos personales.
+last_push: dict | None = None
 
 
 def is_push_service(endpoint: str) -> bool:
@@ -106,6 +110,7 @@ def send_push(session_id: UUID | None, title: str, body: str, url: str, tag: str
     )
 
     delivered = 0
+    errors = []
     for item in subscriptions:
         try:
             webpush(
@@ -124,6 +129,7 @@ def send_push(session_id: UUID | None, title: str, body: str, url: str, tag: str
             delivered += 1
         except WebPushException as error:
             code = error.response.status_code if error.response is not None else None
+            errors.append(code)
             if code in (404, 410):
                 # El dispositivo desactivó las notificaciones.
                 with database_connection() as connection:
@@ -133,6 +139,22 @@ def send_push(session_id: UUID | None, title: str, body: str, url: str, tag: str
             else:
                 logger.warning("Notificación rechazada (código %s)", code)
         except (RequestException, ValueError) as error:
+            errors.append(type(error).__name__)
             logger.warning("No se pudo enviar la notificación: %s", type(error).__name__)
 
+    global last_push
+    last_push = {
+        "to": "mari" if session_id is None else "client",
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "devices": len(subscriptions),
+        "delivered": delivered,
+        "errors": errors,
+    }
     return delivered
+
+
+def count_mari_devices() -> int:
+    with database_connection() as connection:
+        return connection.execute(
+            "SELECT COUNT(*) AS total FROM push_subscriptions WHERE session_id IS NULL"
+        ).fetchone()["total"]

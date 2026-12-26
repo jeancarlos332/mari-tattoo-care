@@ -123,6 +123,7 @@ SCHEMA_STATEMENTS = [
     CREATE INDEX IF NOT EXISTS client_alerts_session_idx
     ON client_alerts (session_id, created_at)
     """,
+    "ALTER TABLE client_alerts ADD COLUMN IF NOT EXISTS notified_at TIMESTAMPTZ",
     "ALTER TABLE access_tokens ADD COLUMN IF NOT EXISTS token_encrypted TEXT",
     "ALTER TABLE photos ADD COLUMN IF NOT EXISTS data BYTEA",
     "ALTER TABLE tattoo_sessions ADD COLUMN IF NOT EXISTS last_reviewed_at TIMESTAMPTZ",

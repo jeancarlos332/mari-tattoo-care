@@ -391,8 +391,13 @@ def test_client_problem_alerts_mari(api, pushes):
 
     assert report("  ").status_code == 422
     assert report().json()["mari_notified"] is False
+    # El primero llega en cuanto Mari activa un dispositivo, y no se repite.
     subscribe_mari(api)
-    assert report().json()["mari_notified"] is True
+    assert len(pushes) == 1
+    assert report("Sigue igual").json()["mari_notified"] is True
+    assert [notice(item)["body"] for item in pushes] == ["Me duele mucho", "Sigue igual"]
+    health = api.get("/health/database").json()
+    assert health["mari_devices"] == 1 and health["last_push"]["delivered"] == 1
     assert notice(pushes[0])["title"] == "Ana: algo no va bien"
     url = notice(pushes[0])["data"]["onActionClick"]["default"]["url"]
     assert url.endswith(f"&sesion={session_id}")

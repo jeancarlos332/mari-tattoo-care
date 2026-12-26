@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from app import self_test
+from app import push, self_test
 from app.config import settings
 from app.database import check_database_connection, initialize_database
 from app.keep_awake import keep_awake_loop
@@ -95,6 +95,8 @@ def database_health():
         "status": "ok",
         "database": "connected",
         "photo_storage": self_test.result,
+        "mari_devices": push.count_mari_devices(),
+        "last_push": push.last_push,
     }
 
 

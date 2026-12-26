@@ -5,12 +5,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
+from app.alerts import notify_pending_alerts
 from app.calendar import day_number, local_date, local_now, photos_deleted_on
 from app.database import database_connection
 from app.logs import list_alerts, list_logs, list_messages, photo_response, save_log
-from app.push import save_subscription, send_push
+from app.push import save_subscription
 from app.schemas import AlertCreate, AlertResult, FollowUp, PushSubscription
-from app.security import panel_url, require_client
+from app.security import require_client
 
 router = APIRouter(prefix="/api/follow-up", tags=["Cliente"])
 
@@ -123,15 +124,13 @@ def report_problem(payload: AlertCreate, session: dict = Depends(require_client)
         ).fetchone()
         alerts = list_alerts(connection, session_id)
 
-    text = payload.message
-    delivered = send_push(
-        None,
-        f"{session['client_name']}: algo no va bien",
-        text if len(text) <= 200 else f"{text[:199]}…",
-        f"{panel_url()}&sesion={session_id}",
-        tag=f"alerta-{alert['id']}",
-    )
-    return AlertResult(mari_notified=bool(delivered), alerts=alerts)
+    notify_pending_alerts()
+    with database_connection() as connection:
+        notified = connection.execute(
+            "SELECT notified_at IS NOT NULL AS ok FROM client_alerts WHERE id = %s",
+            (alert["id"],),
+        ).fetchone()
+    return AlertResult(mari_notified=bool(notified and notified["ok"]), alerts=alerts)
 
 
 @router.get("/photos/{photo_id}")

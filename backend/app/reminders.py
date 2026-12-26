@@ -5,6 +5,7 @@ import logging
 from datetime import date, datetime, timedelta
 from uuid import UUID
 
+from app.alerts import notify_pending_alerts
 from app.calendar import day_number, local_date, local_now, photos_deleted_on, review_is_due
 from app.config import settings
 from app.database import database_connection
@@ -214,6 +215,7 @@ def send_due_reminders(now: datetime | None = None) -> int:
 async def reminder_loop() -> None:
     while True:
         try:
+            await asyncio.to_thread(notify_pending_alerts)
             sent = await asyncio.to_thread(send_due_reminders)
             if sent:
                 logger.info("Recordatorios enviados: %s", sent)
