@@ -19,7 +19,7 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: FRONTEND_BASE_URL
-        sync: false
+        value: https://mari-tattoo-care.vercel.app
       - key: TOKEN_ENCRYPTION_KEY
         sync: false
       - key: MARI_PANEL_KEY

@@ -7,7 +7,7 @@ from pywebpush import WebPushException
 
 from app import push
 from app.calendar import local_now
-from app.config import settings
+from app.config import PUBLISHED_APP_URL, Settings, settings
 from app.database import database_connection
 from app.reminders import send_due_reminders
 from tests.conftest import MARI
@@ -268,3 +268,22 @@ def test_published_app_can_call_the_api(api):
 
     assert allowed("https://app.test")
     assert not allowed("https://otra.test")
+
+
+def test_app_url_setting(monkeypatch):
+    def url(value=None):
+        monkeypatch.delenv("FRONTEND_BASE_URL", raising=False)
+        if value is not None:
+            monkeypatch.setenv("FRONTEND_BASE_URL", value)
+        return Settings(_env_file=None).frontend_base_url
+
+    monkeypatch.delenv("RENDER", raising=False)
+    assert url() == "http://localhost:4200"
+    assert url(" https://otra.vercel.app/ ") == "https://otra.vercel.app"
+    with pytest.raises(ValueError):
+        url("htppppp")
+
+    monkeypatch.setenv("RENDER", "true")
+    assert url() == PUBLISHED_APP_URL
+    assert url("http://localhost:4200") == PUBLISHED_APP_URL
+    assert url("https://otra.vercel.app") == "https://otra.vercel.app"
