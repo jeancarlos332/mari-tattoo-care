@@ -36,7 +36,7 @@ Si ya tenías un `.env`, conserva tu `DATABASE_URL` y tu `TOKEN_ENCRYPTION_KEY` 
 
 ## Publicar
 
-Neon (base de datos) → Render (backend) → Vercel (app) → GitHub (despertador). Después, cada
+Neon (base de datos) → Render (backend) → Vercel (app y despertador). Después, cada
 cambio en `main` se publica solo.
 
 ### 1. Claves
@@ -72,12 +72,12 @@ Copia la dirección que asigna Render y comprueba que `/health/database` respond
 
 Si Vercel asigna otra dirección, corrige `FRONTEND_BASE_URL` en Render.
 
-### 5. GitHub
+### 5. Servidor despierto
 
-El plan gratuito de Render se duerme sin visitas y dormido no envía recordatorios. La tarea
-`keep-awake.yml` lo visita cada 10 minutos, de 8 a. m. a 9 p. m. En Settings > Secrets and
-variables > Actions > **Variables**, crea `BACKEND_URL` con la dirección de Render. GitHub la
-pausa si el repositorio pasa 60 días sin cambios; se reactiva desde la pestaña Actions.
+No requiere configuración. El plan gratuito de Render se duerme sin visitas y dormido no envía
+recordatorios. El cron de Vercel lo despierta entre 8 y 9 a. m. (con un segundo intento a las 10)
+y el servidor se visita a sí mismo cada 10 minutos hasta las 9 p. m. De noche duerme, para no
+agotar las 750 horas gratis al mes que comparten todos tus servicios.
 
 ### 6. En el celular
 

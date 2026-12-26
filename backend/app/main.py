@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from app import self_test
 from app.config import settings
 from app.database import check_database_connection, initialize_database
+from app.keep_awake import keep_awake_loop
 from app.push import PUBLIC_KEY
 from app.reminders import reminder_loop
 from app.routes.follow_up import router as follow_up_router
@@ -33,9 +34,13 @@ async def lifespan(_: FastAPI):
     if settings.environment == "development":
         logger.info("Enlace privado de Mari: %s", panel_url())
 
-    reminders = asyncio.create_task(reminder_loop())
+    tasks = [
+        asyncio.create_task(reminder_loop()),
+        asyncio.create_task(keep_awake_loop()),
+    ]
     yield
-    reminders.cancel()
+    for task in tasks:
+        task.cancel()
 
 
 app = FastAPI(

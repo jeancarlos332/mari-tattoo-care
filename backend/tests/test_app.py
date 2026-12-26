@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from pywebpush import WebPushException
 
-from app import push
+from app import keep_awake, push
 from app.calendar import local_now
 from app.config import PUBLISHED_APP_URL, Settings, settings
 from app.database import database_connection, initialize_database
@@ -330,3 +330,21 @@ def test_repairs_old_tables_without_rules(api):
     with database_connection() as connection:
         for table in ("daily_logs", "photos", "access_tokens"):
             assert not connection.execute(f"SELECT 1 FROM {table}").fetchall()
+
+
+def test_keeps_awake_only_by_day_on_render(monkeypatch):
+    visited = []
+    monkeypatch.setattr(
+        keep_awake.requests,
+        "get",
+        lambda url, timeout: visited.append(url) or SimpleNamespace(ok=True),
+    )
+    monkeypatch.setattr(keep_awake, "local_now", lambda: at(12))
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    assert not keep_awake.visit_self()
+
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://api.test")
+    assert keep_awake.visit_self()
+    monkeypatch.setattr(keep_awake, "local_now", lambda: at(23))
+    assert not keep_awake.visit_self()
+    assert visited == ["https://api.test/health"]

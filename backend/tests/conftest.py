@@ -35,7 +35,12 @@ MARI = {"X-Panel-Key": "clave-de-prueba-de-mari-123456"}
 def api():
     initialize_database()
     with database_connection() as connection:
-        connection.execute("TRUNCATE clients, push_subscriptions CASCADE")
+        connection.execute(
+            """
+            TRUNCATE clients, tattoo_sessions, daily_logs, photos,
+                     access_tokens, push_subscriptions, sent_reminders
+            """
+        )
     # Sin `with`: no arranca el programador de recordatorios.
     return TestClient(app)
 
