@@ -1,6 +1,6 @@
 """Cuentas de días en la hora local de Mari. El día 1 es el del tatuaje."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.config import settings
@@ -40,3 +40,9 @@ def review_is_due(
             return False
 
     return (today - start).days >= settings.review_after_days
+
+
+def photos_deleted_on(tattooed_at: datetime, follow_up_days: int) -> date:
+    return local_date(tattooed_at) + timedelta(
+        days=follow_up_days + settings.photo_retention_days
+    )

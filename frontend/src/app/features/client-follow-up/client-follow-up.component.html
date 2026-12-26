@@ -125,11 +125,16 @@
         Si tienes dolor que aumenta, enrojecimiento que se extiende, pus o fiebre, busca valoración
         médica. No esperes una respuesta de la aplicación.
       </p>
+      <app-report-problem [alerts]="data.alerts" (alertsChange)="setAlerts($event)" />
     </div>
 
-    @if (previousLogs().length) {
+    @if (data.logs.length) {
       <div class="photo-card">
         <h2>Tu evolución</h2>
+        <p class="photos-until">
+          Puedes ver y guardar tus fotos hasta el {{ formatDay(data.photos_until) }}.
+        </p>
+        <app-save-photos [logs]="data.logs" />
         @for (log of previousLogs(); track log.day_number) {
           <article class="log">
             <h3>Día {{ log.day_number }} <span>{{ formatDate(log.recorded_at) }}</span></h3>

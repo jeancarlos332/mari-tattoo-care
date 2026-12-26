@@ -108,6 +108,21 @@ SCHEMA_STATEMENTS = [
     CREATE INDEX IF NOT EXISTS mari_messages_session_idx
     ON mari_messages (session_id, created_at)
     """,
+    """
+    CREATE TABLE IF NOT EXISTS client_alerts (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        session_id UUID NOT NULL
+            REFERENCES tattoo_sessions(id) ON DELETE CASCADE,
+        body VARCHAR(1000) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        -- NULL: Mari aún no la ha atendido.
+        resolved_at TIMESTAMPTZ
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS client_alerts_session_idx
+    ON client_alerts (session_id, created_at)
+    """,
     "ALTER TABLE access_tokens ADD COLUMN IF NOT EXISTS token_encrypted TEXT",
     "ALTER TABLE photos ADD COLUMN IF NOT EXISTS data BYTEA",
     "ALTER TABLE tattoo_sessions ADD COLUMN IF NOT EXISTS last_reviewed_at TIMESTAMPTZ",

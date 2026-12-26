@@ -5,13 +5,14 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.calendar import day_number, local_date, local_now, review_is_due
+from app.calendar import day_number, local_date, local_now, photos_deleted_on, review_is_due
 from app.config import settings
 from app.database import database_connection
-from app.logs import delete_session_data, list_logs, list_messages, photo_response
+from app.logs import delete_session_data, list_alerts, list_logs, list_messages, photo_response
 from app.push import save_subscription, send_push
 from app.schemas import (
     AccessLink,
+    Alert,
     DailyLog,
     Message,
     PushSubscription,
@@ -113,7 +114,11 @@ def list_tattoo_sessions(
                 ts.follow_up_days,
                 ts.last_reviewed_at,
                 COUNT(dl.id) AS photo_count,
-                MAX(dl.recorded_at) AS last_photo_at
+                MAX(dl.recorded_at) AS last_photo_at,
+                EXISTS (
+                    SELECT 1 FROM client_alerts ca
+                    WHERE ca.session_id = ts.id AND ca.resolved_at IS NULL
+                ) AS needs_attention
             FROM tattoo_sessions ts
             JOIN clients c ON c.id = ts.client_id
             LEFT JOIN daily_logs dl ON dl.session_id = ts.id
@@ -139,6 +144,9 @@ def list_tattoo_sessions(
                     row["last_reviewed_at"],
                     row["follow_up_days"],
                     today,
+                ),
+                photos_deleted_on=photos_deleted_on(
+                    row["tattooed_at"], row["follow_up_days"]
                 ),
             )
         )
@@ -219,6 +227,13 @@ def get_session_messages(session_id: UUID):
         return list_messages(connection, session_id)
 
 
+@router.get("/{session_id}/alerts", response_model=list[Alert])
+def get_session_alerts(session_id: UUID):
+    with database_connection() as connection:
+        lock_session(connection, session_id)
+        return list_alerts(connection, session_id)
+
+
 @router.post("/{session_id}/review", response_model=ReviewResult)
 def mark_reviewed(session_id: UUID, payload: ReviewCreate | None = None):
     """Marca la revisión y, si lleva mensaje, lo guarda y avisa al cliente."""
@@ -228,6 +243,13 @@ def mark_reviewed(session_id: UUID, payload: ReviewCreate | None = None):
         lock_session(connection, session_id)
         connection.execute(
             "UPDATE tattoo_sessions SET last_reviewed_at = NOW() WHERE id = %s",
+            (session_id,),
+        )
+        connection.execute(
+            """
+            UPDATE client_alerts SET resolved_at = NOW()
+            WHERE session_id = %s AND resolved_at IS NULL
+            """,
             (session_id,),
         )
         if not text:

@@ -1,20 +1,22 @@
 """Página del cliente. El enlace privado es su única llave."""
 
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
-from app.calendar import day_number, local_now
+from app.calendar import day_number, local_date, local_now, photos_deleted_on
 from app.database import database_connection
-from app.logs import list_logs, list_messages, photo_response, save_log
-from app.push import save_subscription
-from app.schemas import FollowUp, PushSubscription
-from app.security import require_client
+from app.logs import list_alerts, list_logs, list_messages, photo_response, save_log
+from app.push import save_subscription, send_push
+from app.schemas import AlertCreate, AlertResult, FollowUp, PushSubscription
+from app.security import panel_url, require_client
 
 router = APIRouter(prefix="/api/follow-up", tags=["Cliente"])
 
 # La app reduce la foto antes de enviarla; esto es solo un tope de seguridad.
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
+MAX_ALERTS_PER_DAY = 5
 
 
 def detect_image_type(data: bytes) -> str | None:
@@ -32,6 +34,14 @@ def build_follow_up(session: dict) -> FollowUp:
     with database_connection() as connection:
         logs = list_logs(connection, session["session_id"])
         messages = list_messages(connection, session["session_id"])
+        alerts = list_alerts(connection, session["session_id"])
+
+    # Las fotos se borran al empezar ese día; el enlace puede vencer antes.
+    photos_until = min(
+        photos_deleted_on(session["tattooed_at"], session["follow_up_days"])
+        - timedelta(days=1),
+        local_date(session["access_expires_at"]),
+    )
 
     return FollowUp(
         **{key: value for key, value in session.items() if key in FollowUp.model_fields},
@@ -39,6 +49,8 @@ def build_follow_up(session: dict) -> FollowUp:
         finished=day > session["follow_up_days"],
         logs=logs,
         messages=messages,
+        alerts=alerts,
+        photos_until=photos_until,
     )
 
 
@@ -79,6 +91,47 @@ def save_today(
         )
 
     return build_follow_up(session)
+
+
+@router.post("/alert", response_model=AlertResult)
+def report_problem(payload: AlertCreate, session: dict = Depends(require_client)):
+    """«Algo no va bien»: avisa a Mari en el momento, a cualquier hora."""
+    session_id = session["session_id"]
+
+    with database_connection() as connection:
+        connection.execute(
+            "SELECT 1 FROM tattoo_sessions WHERE id = %s FOR UPDATE", (session_id,)
+        )
+        recent = connection.execute(
+            """
+            SELECT COUNT(*) AS total FROM client_alerts
+            WHERE session_id = %s AND created_at > NOW() - INTERVAL '1 day'
+            """,
+            (session_id,),
+        ).fetchone()
+        if recent["total"] >= MAX_ALERTS_PER_DAY:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS, "Ya enviaste varios avisos hoy."
+            )
+
+        alert = connection.execute(
+            """
+            INSERT INTO client_alerts (session_id, body) VALUES (%s, %s)
+            RETURNING id
+            """,
+            (session_id, payload.message),
+        ).fetchone()
+        alerts = list_alerts(connection, session_id)
+
+    text = payload.message
+    delivered = send_push(
+        None,
+        f"{session['client_name']}: algo no va bien",
+        text if len(text) <= 200 else f"{text[:199]}…",
+        f"{panel_url()}&sesion={session_id}",
+        tag=f"alerta-{alert['id']}",
+    )
+    return AlertResult(mari_notified=bool(delivered), alerts=alerts)
 
 
 @router.get("/photos/{photo_id}")

@@ -38,18 +38,18 @@ def require_client(x_follow_up_token: str = Header(default="")) -> dict:
                 ts.tattoo_description,
                 ts.tattooed_at,
                 ts.follow_up_days,
-                at.expires_at AS access_expires_at
+                at.expires_at + %s * INTERVAL '1 day' AS access_expires_at
             FROM access_tokens at
             JOIN tattoo_sessions ts ON ts.id = at.session_id
             JOIN clients c ON c.id = ts.client_id
             JOIN artists a ON a.id = ts.artist_id
             WHERE at.token_hash = %s
-              AND at.expires_at > NOW()
+              AND at.expires_at + %s * INTERVAL '1 day' > NOW()
               AND at.revoked_at IS NULL
               AND ts.active
               AND a.active
             """,
-            (token_hash,),
+            (settings.client_grace_days, token_hash, settings.client_grace_days),
         ).fetchone()
 
     if session is None:
@@ -75,13 +75,14 @@ def find_client_link(
     """Enlace vigente del cliente, o None si no hay uno recuperable."""
     row = connection.execute(
         """
-        SELECT token_encrypted, expires_at
+        SELECT token_encrypted, expires_at + %s * INTERVAL '1 day' AS expires_at
         FROM access_tokens
-        WHERE session_id = %s AND revoked_at IS NULL AND expires_at > NOW()
+        WHERE session_id = %s AND revoked_at IS NULL
+          AND expires_at + %s * INTERVAL '1 day' > NOW()
         ORDER BY created_at DESC
         LIMIT 1
         """,
-        (session_id,),
+        (settings.client_grace_days, session_id, settings.client_grace_days),
     ).fetchone()
 
     if row is None or not row["token_encrypted"]:
@@ -118,13 +119,14 @@ def create_client_link(
         """
         INSERT INTO access_tokens (session_id, token_hash, token_encrypted, expires_at)
         VALUES (%s, %s, %s, NOW() + (%s * INTERVAL '1 day'))
-        RETURNING expires_at
+        RETURNING expires_at + %s * INTERVAL '1 day' AS expires_at
         """,
         (
             session_id,
             hashlib.sha256(raw_token.encode()).hexdigest(),
             cipher.encrypt(raw_token.encode()).decode(),
             days,
+            settings.client_grace_days,
         ),
     ).fetchone()
 

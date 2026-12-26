@@ -6,10 +6,12 @@ import { ActivatedRoute } from '@angular/router';
 import QRCode from 'qrcode';
 import { forkJoin } from 'rxjs';
 
-import { formatDate } from '../../core/format-date';
+import { formatDate, formatDay } from '../../core/format-date';
 import { AccessService } from '../../core/services/access.service';
+import { whatsappUrl } from '../../core/whatsapp';
 import {
   AccessLink,
+  Alert,
   DailyLog,
   Message,
   TattooSession,
@@ -18,11 +20,19 @@ import {
 import { InstallCardComponent } from '../../shared/install-card.component';
 import { PrivatePhotoComponent } from '../../shared/private-photo.component';
 import { RemindersCardComponent } from '../../shared/reminders-card.component';
+import { SavePhotosComponent } from '../../shared/save-photos.component';
 
 @Component({
   selector: 'app-artist-dashboard',
   standalone: true,
-  imports: [CommonModule, FormsModule, InstallCardComponent, PrivatePhotoComponent, RemindersCardComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    InstallCardComponent,
+    PrivatePhotoComponent,
+    RemindersCardComponent,
+    SavePhotosComponent,
+  ],
   templateUrl: './artist-dashboard.component.html',
   styleUrl: './artist-dashboard.component.css',
 })
@@ -32,6 +42,7 @@ export class ArtistDashboardComponent implements OnInit {
   private readonly api = inject(TattooSessionService);
 
   readonly formatDate = formatDate;
+  readonly formatDay = formatDay;
 
   readonly hasAccess = signal(true);
   readonly sessions = signal<TattooSession[]>([]);
@@ -41,10 +52,16 @@ export class ArtistDashboardComponent implements OnInit {
   readonly actionError = signal('');
 
   readonly activeCount = computed(() => this.sessions().filter((item) => !item.finished).length);
-  readonly reviewCount = computed(() => this.sessions().filter((item) => item.review_due).length);
-  /** Primero los clientes que Mari debe revisar. */
+  readonly reviewCount = computed(
+    () => this.sessions().filter((item) => item.review_due || item.needs_attention).length,
+  );
+  /** Primero quien pidió ayuda y luego los clientes por revisar. */
   readonly orderedSessions = computed(() =>
-    [...this.sessions()].sort((a, b) => Number(b.review_due) - Number(a.review_due)),
+    [...this.sessions()].sort(
+      (a, b) =>
+        Number(b.needs_attention) - Number(a.needs_attention) ||
+        Number(b.review_due) - Number(a.review_due),
+    ),
   );
 
   // Registrar tatuaje
@@ -61,6 +78,7 @@ export class ArtistDashboardComponent implements OnInit {
   readonly openedSession = signal<TattooSession | null>(null);
   readonly logs = signal<DailyLog[]>([]);
   readonly messages = signal<Message[]>([]);
+  readonly alerts = signal<Alert[]>([]);
   readonly reviewMessage = signal('');
   readonly loadingLogs = signal(false);
   readonly reviewing = signal(false);
@@ -184,6 +202,7 @@ export class ArtistDashboardComponent implements OnInit {
     this.openedSession.set(session);
     this.logs.set([]);
     this.messages.set([]);
+    this.alerts.set([]);
     this.reviewMessage.set('');
     this.logsError.set('');
     this.loadingLogs.set(true);
@@ -191,11 +210,13 @@ export class ArtistDashboardComponent implements OnInit {
     forkJoin({
       logs: this.api.getLogs(session.session_id),
       messages: this.api.getMessages(session.session_id),
+      alerts: this.api.getAlerts(session.session_id),
     }).subscribe({
-      next: ({ logs, messages }) => {
+      next: ({ logs, messages, alerts }) => {
         if (this.openedSession() === session) {
           this.logs.set(logs);
           this.messages.set(messages);
+          this.alerts.set(alerts);
           this.loadingLogs.set(false);
         }
       },
@@ -206,6 +227,19 @@ export class ArtistDashboardComponent implements OnInit {
         }
       },
     });
+  }
+
+  chatUrl(session: TattooSession): string | null {
+    return whatsappUrl(session.client_phone, `Hola, ${session.client_name}. Soy Mari.`);
+  }
+
+  /** Chat con el enlace del cliente ya escrito. */
+  shareLinkUrl(link: AccessLink): string | null {
+    const session = this.sessions().find((item) => item.session_id === link.session_id);
+    return whatsappUrl(
+      session?.client_phone ?? null,
+      `Hola, ${link.client_name}. Soy Mari. Este es tu enlace privado para el seguimiento de tu tatuaje: ${link.access_url}`,
+    );
   }
 
   closeLogs(): void {
@@ -354,7 +388,9 @@ export class ArtistDashboardComponent implements OnInit {
       },
       error: () => {
         this.deleting.set(false);
-        this.deleteErrorMessage.set('No fue posible eliminar el seguimiento. Inténtalo nuevamente.');
+        this.deleteErrorMessage.set(
+          'No fue posible eliminar el seguimiento. Inténtalo nuevamente.',
+        );
       },
     });
   }

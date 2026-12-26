@@ -242,6 +242,16 @@ textarea {
   color: #756b73;
 }
 
+.photos-until {
+  margin: 0 0 14px;
+  color: #665c64;
+  line-height: 1.6;
+}
+
+.photo-card .log {
+  margin-top: 26px;
+}
+
 .log + .log {
   margin-top: 26px;
 }

@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     review_after_days: int = Field(default=3, ge=1, le=30)
     review_repeat: bool = False
 
+    # Días extra, al terminar, para que el cliente vea y guarde sus fotos.
+    client_grace_days: int = Field(default=15, ge=0, le=365)
+    # Días tras el final en que se borran las fotos (los textos se conservan).
+    photo_retention_days: int = Field(default=30, ge=15, le=3650)
+
     @field_validator("frontend_base_url", mode="after")
     @classmethod
     def usable_app_url(cls, value: str) -> str:

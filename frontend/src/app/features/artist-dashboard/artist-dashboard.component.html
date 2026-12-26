@@ -95,10 +95,11 @@
 
           <span
             class="status-pill"
-            [class.inactive]="session.finished"
+            [class.inactive]="session.finished && !session.needs_attention"
             [class.due]="session.review_due"
+            [class.urgent]="session.needs_attention"
           >
-            {{ session.finished ? 'Terminado' : session.review_due ? 'Por revisar' : 'Activo' }}
+            {{ session.needs_attention ? 'Pidió ayuda' : session.finished ? 'Terminado' : session.review_due ? 'Por revisar' : 'Activo' }}
           </span>
         </div>
 
@@ -127,6 +128,10 @@
           <strong>Última revisión:</strong> {{ formatDate(session.last_reviewed_at) }}
         </p>
 
+        <p *ngIf="session.finished && session.photo_count" class="detail">
+          <strong>Fotos:</strong> se borran el {{ formatDay(session.photos_deleted_on) }}
+        </p>
+
         <div class="session-actions">
           <button class="access-button view-qr-button" type="button" (click)="openLogs(session)">
             Ver evolución
@@ -140,6 +145,16 @@
           >
             {{ qrBusy() === session.session_id ? 'Cargando...' : 'Ver QR' }}
           </button>
+
+          <a
+            *ngIf="chatUrl(session) as url"
+            class="access-button whatsapp-button"
+            [href]="url"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            WhatsApp
+          </a>
 
           <button class="delete-button" type="button" (click)="requestDeleteSession(session)">
             Eliminar
@@ -174,6 +189,18 @@
 
     <p *ngIf="loadingLogs()" class="status-message">Cargando fotos...</p>
 
+    @for (alert of alerts(); track alert.id) {
+      <div class="client-alert" [class.resolved]="alert.resolved_at">
+        <strong>{{ alert.resolved_at ? 'Aviso atendido' : 'Algo no va bien' }}</strong>
+        <small>{{ formatDate(alert.created_at) }}</small>
+        <p>{{ alert.body }}</p>
+      </div>
+    }
+
+    @if (logs().length) {
+      <app-save-photos [logs]="logs()" [sessionId]="session.session_id" />
+    }
+
     @if (!loadingLogs() && !logsError() && logs().length === 0) {
       <p class="status-message">{{ session.client_name }} aún no ha subido fotos.</p>
     }
@@ -194,6 +221,9 @@
             <div class="log-placeholder"></div>
           }
         }
+        @else {
+          <p class="status-message">La foto ya se borró.</p>
+        }
         @if (log.observation) {
           <p class="log-note">{{ log.observation }}</p>
         }
@@ -211,7 +241,7 @@
       </section>
     }
 
-    @if (!session.finished && !loadingLogs()) {
+    @if ((!session.finished || session.needs_attention) && !loadingLogs()) {
       <label class="review-message">
         <strong>Mensaje para {{ session.client_name }} (opcional)</strong>
         <textarea
@@ -230,7 +260,7 @@
 
     <footer class="modal-actions logs-actions">
       <button class="cancel-button" type="button" (click)="closeLogs()">Cerrar</button>
-      @if (!session.finished) {
+      @if (!session.finished || session.needs_attention) {
         <button
           class="save-button"
           type="button"
@@ -325,7 +355,7 @@
 
       <div class="follow-up-note">
         <span class="note-icon">✓</span>
-        Seguimiento configurado automáticamente por 30 días.
+        Seguimiento de 30 días. Las fotos se borran 30 días después de terminar.
       </div>
 
       <p *ngIf="saveErrorMessage()" class="error-message" role="alert">
@@ -456,6 +486,16 @@
       <button class="save-button qr-copy-button" type="button" (click)="copyAccessLink()">
         Copiar enlace
       </button>
+
+      <a
+        *ngIf="shareLinkUrl(access) as url"
+        class="access-button whatsapp-button"
+        [href]="url"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Enviar por WhatsApp
+      </a>
 
       <p *ngIf="copyMessage()" class="qr-copy-message" role="status">
         {{ copyMessage() }}

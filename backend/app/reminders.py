@@ -2,10 +2,10 @@
 
 import asyncio
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from uuid import UUID
 
-from app.calendar import day_number, local_now, review_is_due
+from app.calendar import day_number, local_date, local_now, photos_deleted_on, review_is_due
 from app.config import settings
 from app.database import database_connection
 from app.push import send_push
@@ -15,6 +15,7 @@ logger = logging.getLogger("uvicorn.error")
 
 CHECK_EVERY_SECONDS = 30 * 60
 LAST_HOUR = 21  # No molestar de noche.
+FAREWELL_DAYS = 3  # Intentos del aviso final, si no se pudo entregar.
 REVIEW_NOTICES = 2  # A los 3 días y, si sigue pendiente, al siguiente.
 
 
@@ -75,6 +76,46 @@ def _remind_client(session: dict, day: int, today: date) -> bool:
     )
 
 
+def _say_goodbye(session: dict, today: date) -> bool:
+    """Al terminar, invita al cliente a guardar sus fotos."""
+    with database_connection() as connection:
+        link = find_client_link(connection, session["id"])
+
+    if link is None:
+        return False
+
+    last_day = min(
+        photos_deleted_on(session["tattooed_at"], session["follow_up_days"])
+        - timedelta(days=1),
+        local_date(link[1]),
+    )
+    return _send_once(
+        session["id"],
+        "farewell",
+        today,
+        recipient=session["id"],
+        title="¡Completaste tu seguimiento!",
+        body=f"Guarda tus fotos antes del {last_day:%d/%m/%Y}.",
+        url=link[0],
+    )
+
+
+def delete_old_photos(today: date) -> int:
+    """Borra las fotos vencidas para cuidar el espacio y la privacidad."""
+    with database_connection() as connection:
+        return connection.execute(
+            """
+            DELETE FROM photos p
+            USING daily_logs dl, tattoo_sessions ts
+            WHERE dl.id = p.daily_log_id
+              AND ts.id = dl.session_id
+              AND (ts.tattooed_at AT TIME ZONE %s)::date
+                  + ts.follow_up_days + %s <= %s
+            """,
+            (settings.timezone, settings.photo_retention_days, today),
+        ).rowcount
+
+
 def _remind_mari(session: dict, day: int, today: date) -> bool:
     photos = session["photo_count"]
     if photos == 0:
@@ -119,14 +160,17 @@ def send_due_reminders(now: datetime | None = None) -> int:
                       AND sr.kind = 'mari_review'
                       AND (ts.last_reviewed_at IS NULL
                            OR sr.sent_on > (ts.last_reviewed_at AT TIME ZONE %s)::date)
-                ) AS review_notices
+                ) AS review_notices,
+                EXISTS (SELECT 1 FROM sent_reminders sr
+                    WHERE sr.session_id = ts.id AND sr.kind = 'farewell'
+                ) AS said_goodbye
             FROM tattoo_sessions ts
             JOIN clients c ON c.id = ts.client_id
             WHERE ts.active
               AND ts.artist_id = %s
-              AND ts.tattooed_at > NOW() - ((ts.follow_up_days + 1) * INTERVAL '1 day')
+              AND ts.tattooed_at > NOW() - ((ts.follow_up_days + %s) * INTERVAL '1 day')
             """,
-            (settings.timezone, settings.artist_id),
+            (settings.timezone, settings.artist_id, FAREWELL_DAYS + 1),
         ).fetchall()
 
     sent = 0
@@ -141,6 +185,14 @@ def send_due_reminders(now: datetime | None = None) -> int:
                 and session["last_day"] != day
             ):
                 sent += _remind_client(session, day, today)
+
+            if (
+                remind_clients
+                and 1 <= day - session["follow_up_days"] <= FAREWELL_DAYS
+                and session["photo_count"]
+                and not session["said_goodbye"]
+            ):
+                sent += _say_goodbye(session, today)
 
             if (
                 remind_mari
@@ -165,6 +217,10 @@ async def reminder_loop() -> None:
             sent = await asyncio.to_thread(send_due_reminders)
             if sent:
                 logger.info("Recordatorios enviados: %s", sent)
+
+            deleted = await asyncio.to_thread(delete_old_photos, local_now().date())
+            if deleted:
+                logger.info("Fotos vencidas borradas: %s", deleted)
         except Exception:
             logger.exception("Falló la revisión de recordatorios")
 

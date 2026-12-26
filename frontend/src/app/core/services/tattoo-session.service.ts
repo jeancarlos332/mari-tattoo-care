@@ -18,6 +18,8 @@ export interface TattooSession {
   last_photo_at: string | null;
   last_reviewed_at: string | null;
   review_due: boolean;
+  needs_attention: boolean;
+  photos_deleted_on: string;
 }
 
 export interface TattooSessionCreate {
@@ -48,6 +50,10 @@ export interface Message {
   created_at: string;
 }
 
+export interface Alert extends Message {
+  resolved_at: string | null;
+}
+
 export interface FollowUp {
   client_name: string;
   artist_name: string;
@@ -58,6 +64,8 @@ export interface FollowUp {
   finished: boolean;
   logs: DailyLog[];
   messages: Message[];
+  alerts: Alert[];
+  photos_until: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -98,6 +106,10 @@ export class TattooSessionService {
     return this.http.get<Message[]>(`${this.panelUrl}/${sessionId}/messages`, this.mari());
   }
 
+  getAlerts(sessionId: string): Observable<Alert[]> {
+    return this.http.get<Alert[]>(`${this.panelUrl}/${sessionId}/alerts`, this.mari());
+  }
+
   /** `client_notified` es null si la revisión no lleva mensaje. */
   markReviewed(
     sessionId: string,
@@ -129,6 +141,14 @@ export class TattooSessionService {
     form.append('photo', photo, 'foto.jpg');
     form.append('observation', observation);
     return this.http.put<FollowUp>(`${this.clientUrl}/today`, form, this.client());
+  }
+
+  reportProblem(message: string): Observable<{ mari_notified: boolean; alerts: Alert[] }> {
+    return this.http.post<{ mari_notified: boolean; alerts: Alert[] }>(
+      `${this.clientUrl}/alert`,
+      { message },
+      this.client(),
+    );
   }
 
   // Compartido

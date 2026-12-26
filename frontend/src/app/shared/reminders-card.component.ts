@@ -2,6 +2,7 @@ import { Component, OnInit, inject, input, signal } from '@angular/core';
 import { SwPush } from '@angular/service-worker';
 import { firstValueFrom } from 'rxjs';
 
+import { isAppleMobile } from '../core/platform';
 import { TattooSessionService } from '../core/services/tattoo-session.service';
 
 type State = 'checking' | 'off' | 'on' | 'blocked' | 'install' | 'unsupported';
@@ -126,10 +127,9 @@ export class RemindersCardComponent implements OnInit {
   readonly message = signal('');
 
   async ngOnInit(): Promise<void> {
-    const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || this.isIpad();
     const installed = matchMedia('(display-mode: standalone)').matches;
 
-    if (isApple && !installed) {
+    if (isAppleMobile && !installed) {
       this.state.set('install');
     } else if (!this.push.isEnabled || !('PushManager' in window)) {
       this.state.set('unsupported');
@@ -191,10 +191,5 @@ export class RemindersCardComponent implements OnInit {
     }
 
     await firstValueFrom(this.api.saveSubscription(this.audience(), subscription.toJSON()));
-  }
-
-  /** El iPad se identifica como un Mac, pero con pantalla táctil. */
-  private isIpad(): boolean {
-    return navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1;
   }
 }

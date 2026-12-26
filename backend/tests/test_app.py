@@ -9,7 +9,7 @@ from app import keep_awake, push
 from app.calendar import local_now
 from app.config import PUBLISHED_APP_URL, Settings, settings
 from app.database import database_connection, initialize_database
-from app.reminders import send_due_reminders
+from app.reminders import delete_old_photos, send_due_reminders
 from app.self_test import run_self_test
 from tests.conftest import MARI
 
@@ -377,3 +377,78 @@ def test_review_message_reaches_client(api, pushes):
     assert api.post(review, headers=client, json={"message": "a"}).status_code == 401
     too_long = {"message": "x" * 1001}
     assert api.post(review, headers=MARI, json=too_long).status_code == 422
+
+
+def test_client_problem_alerts_mari(api, pushes):
+    session_id, client = create(api)
+
+    def report(text="Me duele mucho"):
+        return api.post("/api/follow-up/alert", headers=client, json={"message": text})
+
+    def needs_attention():
+        items = api.get("/api/tattoo-sessions", headers=MARI).json()
+        return items[0]["needs_attention"]
+
+    assert report("  ").status_code == 422
+    assert report().json()["mari_notified"] is False
+    subscribe_mari(api)
+    assert report().json()["mari_notified"] is True
+    assert notice(pushes[0])["title"] == "Ana: algo no va bien"
+    url = notice(pushes[0])["data"]["onActionClick"]["default"]["url"]
+    assert url.endswith(f"&sesion={session_id}")
+    assert needs_attention()
+
+    api.post(f"/api/tattoo-sessions/{session_id}/review", headers=MARI)
+    assert not needs_attention()
+    alerts = api.get("/api/follow-up", headers=client).json()["alerts"]
+    assert len(alerts) == 2 and all(alert["resolved_at"] for alert in alerts)
+
+    assert [report().status_code for _ in range(4)] == [200, 200, 200, 429]
+    wrong = api.post("/api/follow-up/alert", json={"message": "hola"})
+    assert wrong.status_code == 404
+
+
+def age(session_id, days):
+    """Simula que pasaron `days` días desde el tatuaje y el registro."""
+    with database_connection() as connection:
+        connection.execute(
+            "UPDATE tattoo_sessions SET tattooed_at = tattooed_at - %s * INTERVAL '1 day'"
+            " WHERE id = %s",
+            (days, session_id),
+        )
+        connection.execute(
+            "UPDATE access_tokens SET expires_at = expires_at - %s * INTERVAL '1 day'"
+            " WHERE session_id = %s",
+            (days, session_id),
+        )
+
+
+def test_client_keeps_access_after_the_end(api, pushes):
+    session_id, client = create(api)
+    upload(api, client)
+    subscribe_client(api, client)
+
+    age(session_id, 30)
+    data = api.get("/api/follow-up", headers=client).json()
+    assert data["finished"] and data["logs"][0]["photo_id"]
+    assert data["photos_until"] == (at(12).date() + timedelta(days=15)).isoformat()
+    assert [send_due_reminders(at(10, days=day)) for day in range(4)] == [1, 0, 0, 0]
+    assert notice(pushes[0])["title"] == "¡Completaste tu seguimiento!"
+
+    age(session_id, 14)
+    assert api.get("/api/follow-up", headers=client).status_code == 200
+    age(session_id, 2)
+    assert api.get("/api/follow-up", headers=client).status_code == 404
+
+
+def test_old_photos_are_deleted_but_not_the_notes(api):
+    session_id, client = create(api)
+    upload(api, client, observation="Bien")
+    _, other = create(api)
+    upload(api, other)
+    age(session_id, 59)
+    assert delete_old_photos(at(12).date()) == 0
+    assert delete_old_photos(at(12, days=1).date()) == 1
+    logs = api.get(f"/api/tattoo-sessions/{session_id}/logs", headers=MARI).json()
+    assert [(log["photo_id"], log["observation"]) for log in logs] == [(None, "Bien")]
+    assert api.get("/api/follow-up", headers=other).json()["logs"][0]["photo_id"]

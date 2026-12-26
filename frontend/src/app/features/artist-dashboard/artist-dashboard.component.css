@@ -774,6 +774,52 @@ h1 {
   color: #fff;
 }
 
+.status-pill.urgent {
+  background: #b3403f;
+  color: #fff;
+}
+
+.whatsapp-button {
+  border-color: #b9dcc4;
+  color: #1f6b3a;
+  text-decoration: none;
+}
+
+.qr-link-section .whatsapp-button {
+  min-height: 46px;
+  margin-top: 10px;
+}
+
+app-save-photos {
+  margin-bottom: 22px;
+}
+
+.client-alert {
+  margin-bottom: 16px;
+  border: 1px solid #e6b5b4;
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: #fdf1f0;
+  color: #7c2625;
+}
+
+.client-alert.resolved {
+  border-color: #eee3e8;
+  background: #fff;
+  color: #665c64;
+}
+
+.client-alert small {
+  margin-left: 6px;
+}
+
+.client-alert p {
+  margin: 6px 0 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
 .action-error {
   margin: -8px 0 24px;
 }

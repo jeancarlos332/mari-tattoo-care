@@ -31,6 +31,18 @@ def list_messages(connection: psycopg.Connection, session_id: UUID) -> list[dict
     ).fetchall()
 
 
+def list_alerts(connection: psycopg.Connection, session_id: UUID) -> list[dict]:
+    """Avisos de «algo no va bien», del más nuevo al más antiguo."""
+    return connection.execute(
+        """
+        SELECT id, body, created_at, resolved_at FROM client_alerts
+        WHERE session_id = %s
+        ORDER BY created_at DESC
+        """,
+        (session_id,),
+    ).fetchall()
+
+
 def photo_response(
     connection: psycopg.Connection, session_id: UUID, photo_id: UUID
 ) -> Response:

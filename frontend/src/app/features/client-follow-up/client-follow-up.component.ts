@@ -3,18 +3,28 @@ import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
-import { formatDate } from '../../core/format-date';
+import { formatDate, formatDay } from '../../core/format-date';
 import { AccessService } from '../../core/services/access.service';
-import { FollowUp, TattooSessionService } from '../../core/services/tattoo-session.service';
+import { Alert, FollowUp, TattooSessionService } from '../../core/services/tattoo-session.service';
 import { shrinkPhoto } from '../../core/shrink-photo';
 import { InstallCardComponent } from '../../shared/install-card.component';
 import { PrivatePhotoComponent } from '../../shared/private-photo.component';
 import { RemindersCardComponent } from '../../shared/reminders-card.component';
+import { ReportProblemComponent } from '../../shared/report-problem.component';
+import { SavePhotosComponent } from '../../shared/save-photos.component';
 
 @Component({
   selector: 'app-client-follow-up',
   standalone: true,
-  imports: [FormsModule, RouterLink, InstallCardComponent, PrivatePhotoComponent, RemindersCardComponent],
+  imports: [
+    FormsModule,
+    RouterLink,
+    InstallCardComponent,
+    PrivatePhotoComponent,
+    RemindersCardComponent,
+    ReportProblemComponent,
+    SavePhotosComponent,
+  ],
   templateUrl: './client-follow-up.component.html',
   styleUrl: './client-follow-up.component.css',
 })
@@ -24,6 +34,7 @@ export class ClientFollowUpComponent implements OnInit, OnDestroy {
   private readonly api = inject(TattooSessionService);
 
   readonly formatDate = formatDate;
+  readonly formatDay = formatDay;
 
   readonly followUp = signal<FollowUp | null>(null);
   readonly loading = signal(true);
@@ -134,6 +145,10 @@ export class ClientFollowUpComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.clearPhoto();
+  }
+
+  setAlerts(alerts: Alert[]): void {
+    this.followUp.update((data) => data && { ...data, alerts });
   }
 
   private show(followUp: FollowUp): void {

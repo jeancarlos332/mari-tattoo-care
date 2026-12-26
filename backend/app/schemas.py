@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -36,6 +36,8 @@ class TattooSessionItem(BaseModel):
     last_photo_at: datetime | None
     last_reviewed_at: datetime | None
     review_due: bool
+    needs_attention: bool
+    photos_deleted_on: date
 
 
 class DailyLog(BaseModel):
@@ -49,6 +51,21 @@ class Message(BaseModel):
     id: UUID
     body: str
     created_at: datetime
+
+
+class Alert(Message):
+    resolved_at: datetime | None
+
+
+class AlertCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    message: str = Field(min_length=3, max_length=1000)
+
+
+class AlertResult(BaseModel):
+    mari_notified: bool
+    alerts: list[Alert]
 
 
 class ReviewCreate(BaseModel):
@@ -72,6 +89,9 @@ class FollowUp(BaseModel):
     finished: bool
     logs: list[DailyLog]
     messages: list[Message]
+    alerts: list[Alert]
+    # Último día para ver y guardar las fotos.
+    photos_until: date
 
 
 class PushKeys(BaseModel):
