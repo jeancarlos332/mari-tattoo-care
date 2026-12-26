@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from app import self_test
 from app.config import settings
 from app.database import check_database_connection, initialize_database
 from app.push import PUBLIC_KEY
@@ -27,6 +28,7 @@ FRONTEND_DIR = (
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await asyncio.to_thread(initialize_database)
+    await asyncio.to_thread(self_test.run_self_test)
 
     if settings.environment == "development":
         logger.info("Enlace privado de Mari: %s", panel_url())
@@ -84,7 +86,11 @@ def database_health():
     if not connected:
         raise HTTPException(503, {"status": "degraded", "database": "disconnected"})
 
-    return {"status": "ok", "database": "connected"}
+    return {
+        "status": "ok",
+        "database": "connected",
+        "photo_storage": self_test.result,
+    }
 
 
 @app.get("/api/push/public-key", tags=["General"])

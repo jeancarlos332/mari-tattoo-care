@@ -10,6 +10,7 @@ from app.calendar import local_now
 from app.config import PUBLISHED_APP_URL, Settings, settings
 from app.database import database_connection
 from app.reminders import send_due_reminders
+from app.self_test import run_self_test
 from tests.conftest import MARI
 
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
@@ -287,3 +288,15 @@ def test_app_url_setting(monkeypatch):
     assert url() == PUBLISHED_APP_URL
     assert url("http://localhost:4200") == PUBLISHED_APP_URL
     assert url("https://otra.vercel.app") == "https://otra.vercel.app"
+
+
+def test_self_test_reports_problems_and_leaves_no_data(api):
+    assert run_self_test() == "ok"
+    with database_connection() as connection:
+        assert not connection.execute("SELECT 1 FROM clients").fetchall()
+        connection.execute("ALTER TABLE photos RENAME COLUMN data TO data_x")
+    try:
+        assert run_self_test().startswith("42703")
+    finally:
+        with database_connection() as connection:
+            connection.execute("ALTER TABLE photos RENAME COLUMN data_x TO data")

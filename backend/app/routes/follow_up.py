@@ -1,12 +1,12 @@
 """Página del cliente. El enlace privado es su única llave."""
 
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
 from app.calendar import day_number, local_now
 from app.database import database_connection
-from app.logs import list_logs, photo_response
+from app.logs import list_logs, photo_response, save_log
 from app.push import save_subscription
 from app.schemas import FollowUp, PushSubscription
 from app.security import require_client
@@ -67,28 +67,13 @@ def save_today(
         raise HTTPException(422, "El archivo no es una foto válida.")
 
     with database_connection() as connection:
-        log = connection.execute(
-            """
-            INSERT INTO daily_logs (session_id, day_number, observation)
-            VALUES (%s, %s, %s)
-            ON CONFLICT (session_id, day_number)
-            DO UPDATE SET observation = EXCLUDED.observation, recorded_at = NOW()
-            RETURNING id
-            """,
-            (session["session_id"], day, observation.strip() or None),
-        ).fetchone()
-
-        connection.execute("DELETE FROM photos WHERE daily_log_id = %s", (log["id"],))
-
-        photo_id = uuid4()
-        connection.execute(
-            """
-            INSERT INTO photos (
-                id, daily_log_id, storage_key, content_type, size_bytes, data
-            )
-            VALUES (%s, %s, %s, %s, %s, %s)
-            """,
-            (photo_id, log["id"], f"db:{photo_id}", content_type, len(data), data),
+        save_log(
+            connection,
+            session["session_id"],
+            day,
+            observation.strip() or None,
+            content_type,
+            data,
         )
 
     return build_follow_up(session)

@@ -123,7 +123,9 @@ export class ClientFollowUpComponent implements OnInit, OnDestroy {
             ? 'Tu enlace venció. Pídele a Mari uno nuevo.'
             : error.status === 409
               ? 'Este seguimiento ya terminó.'
-              : 'No se pudo enviar la foto. Revisa tu conexión e inténtalo de nuevo.',
+              : error.status === 0
+                ? 'No hubo conexión con el servidor. Espera un minuto e inténtalo de nuevo.'
+                : `No se pudo guardar la foto (error ${error.status}). Inténtalo de nuevo y, si sigue, avísale a Mari.`,
         );
         this.saving.set(false);
       },

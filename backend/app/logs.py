@@ -1,6 +1,6 @@
 """Registros diarios: consultas que comparten el cliente y Mari."""
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 from fastapi import HTTPException, Response, status
@@ -42,4 +42,38 @@ def photo_response(
             "Cache-Control": "private, max-age=86400",
             "X-Content-Type-Options": "nosniff",
         },
+    )
+
+
+def save_log(
+    connection: psycopg.Connection,
+    session_id: UUID,
+    day: int,
+    observation: str | None,
+    content_type: str,
+    data: bytes,
+) -> None:
+    """Guarda el registro de un día. Si ya existía, lo reemplaza."""
+    log = connection.execute(
+        """
+        INSERT INTO daily_logs (session_id, day_number, observation)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (session_id, day_number)
+        DO UPDATE SET observation = EXCLUDED.observation, recorded_at = NOW()
+        RETURNING id
+        """,
+        (session_id, day, observation),
+    ).fetchone()
+
+    connection.execute("DELETE FROM photos WHERE daily_log_id = %s", (log["id"],))
+
+    photo_id = uuid4()
+    connection.execute(
+        """
+        INSERT INTO photos (
+            id, daily_log_id, storage_key, content_type, size_bytes, data
+        )
+        VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        (photo_id, log["id"], f"db:{photo_id}", content_type, len(data), data),
     )
